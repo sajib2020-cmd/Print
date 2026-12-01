@@ -1,0 +1,66 @@
+import type { Quad, Rotation } from '../../types';
+import { distance, homography } from './geometry';
+import { createPixels, type Pixels } from './pixels';
+import type { DetectKind } from './detect';
+
+export const ID_OUTPUT = { width: 1280, height: 807 }; // 85.6 x 54 mm at about 380 dpi
+const MAX_DOC_SIDE = 2000;
+
+/** Convert normalised corners to pixels and, for ID cards, make sure the long edge ends up horizontal. */
+export function planWarp(src: { width: number; height: number }, quad: Quad, kind: DetectKind) {
+  let q = quad.map((p) => ({ x: p.x * src.width, y: p.y * src.height })) as Quad;
+  let w = (distance(q[0], q[1]) + distance(q[3], q[2])) / 2;
+  let h = (distance(q[0], q[3]) + distance(q[1], q[2])) / 2;
+  if (kind === 'id_card') {
+    if (h > w * 1.05) q = [q[3], q[0], q[1], q[2]];
+    return { quad: q, ...ID_OUTPUT };
+  }
+  const ratio = Math.max(w, h) / Math.min(w, h);
+  if (Math.abs(ratio - Math.SQRT2) / Math.SQRT2 < 0.07) {
+    if (w > h) w = h * Math.SQRT2; else h = w * Math.SQRT2;
+  }
+  const s = Math.min(1, MAX_DOC_SIDE / Math.max(w, h));
+  return { quad: q, width: Math.max(16, Math.round(w * s)), height: Math.max(16, Math.round(h * s)) };
+}
+
+/** Perspective correction with bilinear sampling. */
+export function warpPerspective(src: Pixels, quad: Quad, width: number, height: number): Pixels {
+  const out = createPixels(width, height);
+  const [a, b, c, d, e, f, g, h] = homography(width, height, quad);
+  const sw = src.width, sh = src.height, sd = src.data, od = out.data;
+  let o = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, o += 4) {
+      const px = x + 0.5, py = y + 0.5;
+      const den = g * px + h * py + 1;
+      let u = (a * px + b * py + c) / den - 0.5;
+      let v = (d * px + e * py + f) / den - 0.5;
+      u = u < 0 ? 0 : u > sw - 1 ? sw - 1 : u;
+      v = v < 0 ? 0 : v > sh - 1 ? sh - 1 : v;
+      const x0 = u | 0, y0 = v | 0;
+      const x1 = x0 < sw - 1 ? x0 + 1 : x0, y1 = y0 < sh - 1 ? y0 + 1 : y0;
+      const fx = u - x0, fy = v - y0;
+      const i00 = (y0 * sw + x0) * 4, i10 = (y0 * sw + x1) * 4, i01 = (y1 * sw + x0) * 4, i11 = (y1 * sw + x1) * 4;
+      for (let k = 0; k < 3; k++) {
+        const top = sd[i00 + k] + (sd[i10 + k] - sd[i00 + k]) * fx;
+        const bot = sd[i01 + k] + (sd[i11 + k] - sd[i01 + k]) * fx;
+        od[o + k] = top + (bot - top) * fy;
+      }
+      od[o + 3] = 255;
+    }
+  }
+  return out;
+}
+
+export function rotatePixels(src: Pixels, r: Rotation): Pixels {
+  if (r === 0) return src;
+  const W = src.width, H = src.height;
+  const out = r === 180 ? createPixels(W, H) : createPixels(H, W);
+  const s = new Uint32Array(src.data.buffer, src.data.byteOffset, W * H);
+  const d = new Uint32Array(out.data.buffer);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = r === 90 ? x * H + (H - 1 - y) : r === 180 ? (H - 1 - y) * W + (W - 1 - x) : (W - 1 - x) * H + y;
+    d[i] = s[y * W + x];
+  }
+  return out;
+}
