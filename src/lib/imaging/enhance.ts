@@ -109,14 +109,16 @@ export interface Adjustments {
   brightness: number; // -100..100
   contrast: number;   // -100..100
   sharpness: number;  // 0..100
+  saturation: number; // -100..100 (0 = no change, -100 = grayscale)
   grayscale: boolean;
 }
 
-export const NEUTRAL: Adjustments = { brightness: 0, contrast: 0, sharpness: 0, grayscale: false };
+export const NEUTRAL: Adjustments = { brightness: 0, contrast: 0, sharpness: 0, saturation: 0, grayscale: false };
 
 export function adjust(src: Pixels, a: Adjustments): Pixels {
   const base = sharpen(src, (a.sharpness / 100) * 1.8);
-  if (!a.brightness && !a.contrast && !a.grayscale) return base;
+  const sat = a.saturation / 100; // -1..1
+  if (!a.brightness && !a.contrast && !a.grayscale && !a.saturation) return base;
   const out = createPixels(base.width, base.height);
   const d = out.data, s = base.data;
   const c = a.contrast >= 0 ? 1 + a.contrast / 100 : 1 + a.contrast / 200;
@@ -128,7 +130,12 @@ export function adjust(src: Pixels, a: Adjustments): Pixels {
       const g = lut[Math.round(luma(s[i], s[i + 1], s[i + 2]))];
       d[i] = d[i + 1] = d[i + 2] = g;
     } else {
-      d[i] = lut[s[i]]; d[i + 1] = lut[s[i + 1]]; d[i + 2] = lut[s[i + 2]];
+      let r = lut[s[i]], g = lut[s[i + 1]], b = lut[s[i + 2]];
+      if (sat !== 0) {
+        const l = luma(r, g, b);
+        r = l + (r - l) * (1 + sat); g = l + (g - l) * (1 + sat); b = l + (b - l) * (1 + sat);
+      }
+      d[i] = r; d[i + 1] = g; d[i + 2] = b;
     }
     d[i + 3] = 255;
   }

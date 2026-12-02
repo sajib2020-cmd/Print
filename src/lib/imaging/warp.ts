@@ -4,6 +4,7 @@ import { createPixels, type Pixels } from './pixels';
 import type { DetectKind } from './detect';
 
 export const ID_OUTPUT = { width: 1280, height: 807 }; // 85.6 x 54 mm at about 380 dpi
+export const PASSPORT_OUTPUT = { width: 800, height: 1000 }; // 40 x 50 mm, 4:5, ~500 dpi
 const MAX_DOC_SIDE = 2000;
 
 /** Convert normalised corners to pixels and, for ID cards, make sure the long edge ends up horizontal. */
@@ -15,12 +16,37 @@ export function planWarp(src: { width: number; height: number }, quad: Quad, kin
     if (h > w * 1.05) q = [q[3], q[0], q[1], q[2]];
     return { quad: q, ...ID_OUTPUT };
   }
+  if (kind === 'passport_photo') {
+    return { quad: q, ...PASSPORT_OUTPUT };
+  }
   const ratio = Math.max(w, h) / Math.min(w, h);
   if (Math.abs(ratio - Math.SQRT2) / Math.SQRT2 < 0.07) {
     if (w > h) w = h * Math.SQRT2; else h = w * Math.SQRT2;
   }
   const s = Math.min(1, MAX_DOC_SIDE / Math.max(w, h));
   return { quad: q, width: Math.max(16, Math.round(w * s)), height: Math.max(16, Math.round(h * s)) };
+}
+
+/** Solid studio background + alpha compositing for passport photos. */
+export function flatten(px: Pixels, bgColor: string): Pixels {
+  const [br, bg, bb] = hexToRgb(bgColor);
+  const out = createPixels(px.width, px.height);
+  const s = px.data, d = out.data;
+  for (let i = 0; i < s.length; i += 4) {
+    const a = s[i + 3] / 255;
+    d[i] = Math.round(s[i] * a + br * (1 - a));
+    d[i + 1] = Math.round(s[i + 1] * a + bg * (1 - a));
+    d[i + 2] = Math.round(s[i + 2] * a + bb * (1 - a));
+    d[i + 3] = 255;
+  }
+  return out;
+}
+
+export function hexToRgb(hex: string): [number, number, number] {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return [255, 255, 255];
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
 /** Perspective correction with bilinear sampling. */
@@ -46,7 +72,9 @@ export function warpPerspective(src: Pixels, quad: Quad, width: number, height: 
         const bot = sd[i01 + k] + (sd[i11 + k] - sd[i01 + k]) * fx;
         od[o + k] = top + (bot - top) * fy;
       }
-      od[o + 3] = 255;
+      const atop = sd[i00 + 3] + (sd[i10 + 3] - sd[i00 + 3]) * fx;
+      const abot = sd[i01 + 3] + (sd[i11 + 3] - sd[i01 + 3]) * fx;
+      od[o + 3] = Math.round(atop + (abot - atop) * fy);
     }
   }
   return out;

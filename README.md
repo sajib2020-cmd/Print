@@ -128,6 +128,8 @@ Supabase Free (checked December 2026): 1 GB file storage, 5 GB egress, and the p
 
 ## How cropping works
 
+Features added: **Passport Size Photo** mode (40×50mm 4:5, auto face-crop + manual, auto/manual enhance incl. saturation, **AI background removal** `@imgly/background-removal`, studio backgrounds #2B7DE9/#FFFFFF/#7CC2F2/#D32F2F/custom, A4 passport grid 1-40 with 5-per-row), **multi-page paper** A4/A5/Legal with dynamic `@page`, **sequential serial tokens `#001`** via atomic Supabase `reset_tokens`, and **admin notice settings** (`shop_settings`). See `supabase/README.md`.
+
 No OpenCV or jscanify download: `src/lib/imaging` does edge detection (gradient + Hough lines),
 perspective correction and enhancement in the browser. The customer's compressed original
 (max 1600 px wide, JPEG) is uploaded with the corner positions, so the shop PC can re-crop without loss

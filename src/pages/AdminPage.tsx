@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Bell, BellOff, CreditCard, FileText, Inbox, Lock, LogOut, QrCode } from 'lucide-react';
+import { Bell, BellOff, CreditCard, FileText, Inbox, Lock, LogOut, QrCode, Settings } from 'lucide-react';
 import { ADMIN_PIN, RETENTION_HOURS, SHOP } from '../config';
-import type { Order } from '../types';
+import { DEFAULT_SHOP_SETTINGS, formatToken, type Order, type ShopSettings } from '../types';
 import { getBackend, type Backend } from '../lib/backend';
 import { playChime, unlockAudio } from '../lib/chime';
 import PrintStudio from '../admin/PrintStudio';
@@ -91,6 +91,7 @@ function Dashboard({ backend, onLock, onSignOut }: { backend: Backend; onLock: (
   const [sound, setSound] = useState(true);
   const [audioReady, setAudioReady] = useState(false);
   const [showQr, setShowQr] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const known = useRef<Set<string> | null>(null);
   const soundRef = useRef(sound);
   soundRef.current = sound;
@@ -167,6 +168,7 @@ function Dashboard({ backend, onLock, onSignOut }: { backend: Backend; onLock: (
             {sound ? <Bell size={18} /> : <BellOff size={18} />} {sound ? (audioReady ? 'Sound on' : 'Click to enable sound') : 'Sound off'}
           </button>
           <button className="btn bg-white text-emerald-900" onClick={() => setShowQr(true)}><QrCode size={18} /> Counter QR</button>
+          <button className="btn bg-white/15" onClick={() => setShowSettings(true)}><Settings size={18} /> Settings</button>
           <button className="btn bg-white/15" onClick={onLock}><Lock size={18} /> Lock</button>
           {backend.mode === 'cloud' && <button className="btn bg-white/15" onClick={onSignOut}><LogOut size={18} /> Sign out</button>}
         </div>
@@ -180,7 +182,7 @@ function Dashboard({ backend, onLock, onSignOut }: { backend: Backend; onLock: (
             <button key={o.id} data-testid="order" onClick={() => open(o)}
               className={`w-full rounded-2xl border-2 bg-white p-3 text-left ${selected?.id === o.id ? 'border-emerald-700' : fresh.has(o.id) ? 'border-amber-400 bg-amber-50' : 'border-transparent'}`}>
               <span className="flex items-center justify-between">
-                <span className="text-2xl font-bold text-emerald-700">#{o.token}</span>
+                <span className="text-2xl font-bold text-emerald-700">{formatToken(o.token)}</span>
                 <span className="text-xs text-slate-500">
                   {fresh.has(o.id) && <b className="mr-2 rounded bg-amber-400 px-1.5 py-0.5 text-amber-950">NEW</b>}
                   {new Date(o.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -207,6 +209,68 @@ function Dashboard({ backend, onLock, onSignOut }: { backend: Backend; onLock: (
       </div>
 
       {showQr && <QrPosterModal onClose={() => setShowQr(false)} />}
+      {showSettings && <SettingsPanel backend={backend} onClose={() => setShowSettings(false)} />}
+    </div>
+  );
+}
+
+/** Shopkeeper settings: live customer notice + serial-token controls (Features 4 & 5). */
+function SettingsPanel({ backend, onClose }: { backend: Backend; onClose: () => void }) {
+  const [s, setS] = useState<ShopSettings>(DEFAULT_SHOP_SETTINGS);
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => { backend.getShopSettings().then(setS).catch((e) => setMsg((e as Error).message)); }, [backend]);
+
+  const save = async () => {
+    setBusy(true); setMsg('');
+    try { await backend.saveShopSettings(s); setMsg('Saved.'); }
+    catch (e) { setMsg((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  const reset = async (dailyOnly: boolean) => {
+    if (!window.confirm(`Reset serial token counter to #001${dailyOnly ? ' (today only)' : ''}? Existing orders are not changed.`)) return;
+    setBusy(true); setMsg('');
+    try { await backend.resetTokens(dailyOnly); setMsg('Token counter reset to #001.'); }
+    catch (e) { setMsg((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div className="card w-full max-w-md space-y-4" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-bold">Settings / সেটিংস</h2>
+          <button className="btn-ghost !px-3" onClick={onClose} aria-label="Close">✕</button>
+        </div>
+
+        <label className="block text-sm font-semibold">Customer notice / বিজ্ঞপ্তি
+          <textarea className="field mt-1 min-h-24" maxLength={500} value={s.notice}
+            placeholder="জরুরি প্রিন্টের জন্য কাউন্টারে টোকেন নম্বর বলুন"
+            onChange={(e) => setS({ ...s, notice: e.target.value })} />
+        </label>
+        <label className="flex items-center justify-between gap-2 text-sm font-semibold">Show notice under customer header / দেখান
+          <input type="checkbox" className="h-6 w-6 accent-emerald-700" checked={s.noticeActive}
+            onChange={(e) => setS({ ...s, noticeActive: e.target.checked })} />
+        </label>
+        <button className="btn-primary w-full" disabled={busy} onClick={save}>Save settings</button>
+
+        <div className="border-t border-slate-200 pt-3 space-y-2">
+          <p className="text-sm font-semibold">Serial token numbering</p>
+          <label className="flex items-center justify-between gap-2 text-sm font-semibold">Reset daily (start at #001 each day)
+            <input type="checkbox" className="h-6 w-6 accent-emerald-700" checked={s.dailyTokenReset}
+              onChange={(e) => setS({ ...s, dailyTokenReset: e.target.checked })} />
+          </label>
+          <p className="text-xs text-slate-500">Tokens are strict sequential #001, #002, #003… via an atomic Supabase counter. Save above to apply the daily-reset flag.</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button className="btn-ghost" disabled={busy} onClick={() => reset(true)}>Reset today</button>
+            <button className="btn-danger" disabled={busy} onClick={() => reset(false)}>Reset counter to #001</button>
+          </div>
+        </div>
+
+        {msg && <p className="text-sm text-slate-600">{msg}</p>}
+      </div>
     </div>
   );
 }

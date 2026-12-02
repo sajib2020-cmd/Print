@@ -1,14 +1,17 @@
 import { cloneElement, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeftRight, CircleCheck, Crop, ExternalLink, FileText, LoaderCircle, Printer, RotateCcw } from 'lucide-react';
-import type { Order, OrderPage, PageEdit } from '../types';
+import type { Order, OrderPage, PageEdit, PaperSize } from '../types';
+import { PAPER_SIZES, PASSPORT_BACKGROUNDS } from '../types';
 import type { Backend } from '../lib/backend';
 import { loadImage, nextFrame, pixelsToCanvas, renderPage, toJpeg } from '../lib/imaging/canvas';
 import { adjust, NEUTRAL, type Adjustments } from '../lib/imaging/enhance';
 import type { Pixels } from '../lib/imaging/pixels';
 import { rotatePixels } from '../lib/imaging/warp';
+import { removeBackgroundToCanvas } from '../lib/imaging/bgremove';
+import { PASSPORT_DEFAULT_BG } from '../lib/imaging/canvas';
 import CornerEditor from '../components/CornerEditor';
-import { A4, IdSheet, PhotoSheet, jobLabel, type Rendered } from './Sheets';
+import { PAPER, IdSheet, PhotoSheet, PassportSheet, jobLabel, type Rendered } from './Sheets';
 
 interface Props {
   order: Order;
@@ -20,6 +23,7 @@ interface Props {
 
 type Output = Rendered & { rotatedUrl?: string };
 const MM = 96 / 25.4;
+const PASSPORT_PRESETS = [1, 4, 5, 8, 10, 15, 20, 24];
 
 export default function PrintStudio({ order, backend, printEnabled, onChanged, onDone }: Props) {
   const [pages, setPages] = useState<OrderPage[]>(order.pages);
@@ -29,19 +33,25 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
   const [swapped, setSwapped] = useState(false);
   const [cutBorder, setCutBorder] = useState(true);
   const [autoRotate, setAutoRotate] = useState(true);
-  const [gap, setGap] = useState(12);
+  const [gap, setGap] = useState(order.jobType === 'passport_photo' ? 2 : 12);
   const [withCopies, setWithCopies] = useState(true);
   const [outputs, setOutputs] = useState<Record<string, Output>>({});
   const [rendering, setRendering] = useState(true);
   const [deleting, setDeleting] = useState(false);
+  const [removingBg, setRemovingBg] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [scale, setScale] = useState(0.6);
+  const [paper, setPaper] = useState<PaperSize>(order.paperSize ?? 'A4');
+  const [passportCount, setPassportCount] = useState(order.copies > 1 ? order.copies : 5);
   const frame = useRef<HTMLDivElement>(null);
   const printRoot = useRef<HTMLDivElement>(null);
   const cache = useRef(new Map<string, { key: string; pixels: Pixels }>());
   const urls = useRef(new Set<string>());
   const shownUrls = useRef<string[]>([]);
+
+  const paperMm = PAPER[paper];
+  const isPassport = order.jobType === 'passport_photo';
 
   // Download the customer's files once per order.
   useEffect(() => {
@@ -123,12 +133,12 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
   useEffect(() => {
     const el = frame.current;
     if (!el) return;
-    const fit = () => setScale(Math.min(1, el.clientWidth / (A4.w * MM)));
+    const fit = () => setScale(Math.min(1, el.clientWidth / (paperMm.w * MM)));
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [paperMm.w]);
 
   const options = { cutBorder, gap, autoRotate };
   const sheets: ReactElement[] = [];
@@ -137,12 +147,15 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
     if (order.jobType === 'id_card') {
       const list = [...imagePages].sort((a, b) => Number(a.role === 'back') - Number(b.role === 'back'));
       if (swapped) list.reverse();
-      sheets.push(<IdSheet key="id" images={list.map((p) => outputs[p.path])} options={options} />);
+      sheets.push(<IdSheet key="id" images={list.map((p) => outputs[p.path])} options={options} paper={paper} />);
+    } else if (isPassport) {
+      const img = outputs[imagePages[0].path];
+      sheets.push(<PassportSheet key="passport" img={img} count={withCopies ? passportCount : 1} paper={paper} gap={gap} border={cutBorder} />);
     } else {
-      for (const p of imagePages) sheets.push(<PhotoSheet key={p.path} img={outputs[p.path]} options={options} />);
+      for (const p of imagePages) sheets.push(<PhotoSheet key={p.path} img={outputs[p.path]} options={options} paper={paper} />);
     }
   }
-  const times = withCopies ? order.copies : 1;
+  const times = isPassport ? 1 : (withCopies ? order.copies : 1); // passport count is built into PassportSheet
   // Sheets must stay direct siblings, otherwise the CSS page breaks do not apply.
   const printSheets = Array.from({ length: times }, (_, c) => sheets.map((s, i) => cloneElement(s, { key: `${c}-${i}` }))).flat();
 
@@ -160,6 +173,30 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
     catch { setError('The new crop is applied here but could not be saved to the server.'); }
   };
 
+  const setBackground = async (path: string, color: string) => {
+    const page = pages.find((p) => p.path === path);
+    if (!page?.edit) return;
+    await saveEdit(path, { ...page.edit, background: color });
+  };
+
+  const removeBg = async (path: string) => {
+    const page = pages.find((p) => p.path === path);
+    if (!page?.edit || !sources[path]) return;
+    setRemovingBg(path);
+    try {
+      const { canvas } = await removeBackgroundToCanvas(sources[path]);
+      setSources((s) => ({ ...s, [path]: canvas }));
+      await saveEdit(path, { ...page.edit, background: page.edit.background ?? PASSPORT_DEFAULT_BG });
+    } catch { setError('Background removal failed.'); }
+    finally { setRemovingBg(null); }
+  };
+
+  const changePaper = async (size: PaperSize) => {
+    setPaper(size);
+    try { await backend.updatePaperSize(order.id, size); onChanged(); }
+    catch { setError('Paper size applied here but could not be saved.'); }
+  };
+
   const done = async () => {
     if (!window.confirm(`Delete token #${order.token} and its files permanently?\nPrint first if you have not already.`)) return;
     setDeleting(true);
@@ -168,7 +205,7 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
     catch (e) { console.error(e); setError('Delete failed, files may still exist. Please try again.'); setDeleting(false); }
   };
 
-  const slider = (label: string, key: 'brightness' | 'contrast' | 'sharpness', min: number) => (
+  const slider = (label: string, key: 'brightness' | 'contrast' | 'sharpness' | 'saturation', min: number) => (
     <label className="block text-sm font-semibold">
       <span className="flex justify-between"><span>{label}</span><span className="tabular-nums text-slate-500">{adj[key]}</span></span>
       <input type="range" className="w-full" min={min} max={100} value={adj[key]} onChange={(e) => setAdj({ ...adj, [key]: Number(e.target.value) })} />
@@ -182,9 +219,13 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
   );
 
   const editingPage = pages.find((p) => p.path === editing);
+  const pageCount = isPassport ? passportCount : (sheets.length * times || 0);
 
   return (
     <div className="grid items-start gap-4 xl:grid-cols-[1fr_20rem]">
+      {/* dynamic @page so physical print size matches the chosen paper */}
+      <style>{`@page { size: ${paperMm.w}mm ${paperMm.h}mm; margin: 0; }`}</style>
+
       <div ref={frame} className="min-w-0 space-y-4">
         {Object.keys(pdfs).length > 0 && (
           <div className="card space-y-2">
@@ -198,19 +239,19 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
           </div>
         )}
         {imagePages.length > 0 && sheets.length === 0 && !error && (
-          <p className="card flex items-center justify-center gap-2 py-16"><LoaderCircle className="animate-spin" /> Preparing A4 sheet…</p>
+          <p className="card flex items-center justify-center gap-2 py-16"><LoaderCircle className="animate-spin" /> Preparing sheet…</p>
         )}
         {sheets.map((s, i) => (
           <div key={i} data-testid="a4-preview" className="mx-auto overflow-hidden shadow-xl ring-1 ring-slate-300"
-            style={{ width: A4.w * MM * scale, height: A4.h * MM * scale }}>
-            <div style={{ transform: `scale(${scale})`, transformOrigin: 'top left', width: `${A4.w}mm` }}>{s}</div>
+            style={{ width: paperMm.w * MM * scale, height: paperMm.h * MM * scale }}>
+            <div style={{ transform: `scale(${scale})`, transformOrigin: 'top left', width: `${paperMm.w}mm` }}>{s}</div>
           </div>
         ))}
       </div>
 
       <aside className="order-first space-y-3 xl:sticky xl:top-4 xl:order-none">
         <div className="card">
-          <p className="text-3xl font-bold text-emerald-700">#{order.token}</p>
+          <p className="text-3xl font-bold text-emerald-700">#{String(order.token).padStart(3, '0')}</p>
           <p className="font-semibold">{order.customerName || 'No name'}{order.phoneLast4 && ` · …${order.phoneLast4}`}</p>
           <p className="text-sm text-slate-600">{jobLabel(order)}</p>
           <p className="text-sm font-bold">{order.copies} cop{order.copies > 1 ? 'ies' : 'y'} · {order.colorMode === 'bw' ? 'Black & White' : 'Color'}</p>
@@ -218,34 +259,89 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
 
         {error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{error}</p>}
 
+        {/* Multi-page paper size (Feature 3) */}
+        <div className="card space-y-2">
+          <p className="text-sm font-semibold">Paper size / কাগজের আকার</p>
+          <div className="grid grid-cols-3 gap-2">
+            {PAPER_SIZES.map((s) => (
+              <button key={s} className={paper === s ? 'btn bg-slate-900 text-white !px-2' : 'btn-ghost !px-2'} onClick={() => changePaper(s)}>{s}</button>
+            ))}
+          </div>
+          <p className="text-xs text-slate-500">{paperMm.label} · print Paper: {paper}, Scale 100%, Margins None</p>
+        </div>
+
         {imagePages.length > 0 && (
           <>
             <button className="btn-primary w-full py-3 text-lg" disabled={!ready || !printEnabled} onClick={print}>
               {rendering ? <LoaderCircle className="animate-spin" size={20} /> : <Printer size={20} />}
-              Print {sheets.length * times || ''} A4 page{sheets.length * times > 1 ? 's' : ''}
+              Print {pageCount || ''} {paper} page{pageCount > 1 ? 's' : ''}
             </button>
-            <p className="text-xs text-slate-500">In the print window keep Paper: A4, Scale: 100%, Margins: None{withCopies && order.copies > 1 ? ', Copies: 1' : ''}.</p>
+            <p className="text-xs text-slate-500">In the print window keep Paper: {paper}, Scale: 100%, Margins: None{withCopies && order.copies > 1 ? ', Copies: 1' : ''}.</p>
 
             <div className="card space-y-2">
               {slider('Brightness', 'brightness', -100)}
               {slider('Contrast', 'contrast', -100)}
+              {slider('Saturation', 'saturation', -100)}
               {slider('Sharpness', 'sharpness', 0)}
               {check('Grayscale (B&W)', adj.grayscale, (v) => setAdj({ ...adj, grayscale: v }))}
               <button className="btn-ghost w-full text-sm" onClick={() => setAdj({ ...NEUTRAL, grayscale: order.colorMode === 'bw' })}><RotateCcw size={15} /> Reset</button>
             </div>
 
+            {/* Passport extras (Feature 2) */}
+            {isPassport && imagePages[0]?.edit && (
+              <div className="card space-y-3">
+                <p className="text-sm font-semibold">Background / পটভূমি</p>
+                <div className="grid grid-cols-5 gap-2">
+                  {PASSPORT_BACKGROUNDS.map((b) => (
+                    <button key={b.id} title={b.name} aria-label={b.name} onClick={() => setBackground(imagePages[0].path, b.color)}
+                      className="h-9 rounded-lg border-2 border-slate-300" style={{ background: b.color }} />
+                  ))}
+                  <label className="h-9 w-full cursor-pointer overflow-hidden rounded-lg border-2 border-slate-300" title="Custom color">
+                    <input type="color" className="h-full w-full cursor-pointer" value={imagePages[0].edit?.background ?? PASSPORT_DEFAULT_BG}
+                      onChange={(e) => setBackground(imagePages[0].path, e.target.value)} />
+                  </label>
+                </div>
+                <button className="btn-ghost w-full text-sm" disabled={removingBg === imagePages[0].path} onClick={() => removeBg(imagePages[0].path)}>
+                  {removingBg === imagePages[0].path ? <LoaderCircle className="animate-spin" size={15} /> : null} Remove background (AI)
+                </button>
+              </div>
+            )}
+
             <div className="card space-y-3">
-              {order.copies > 1 && check(`Include all ${order.copies} copies`, withCopies, setWithCopies)}
-              {order.jobType === 'id_card' ? (
+              {/* Passport A4 grid count (Feature 2) */}
+              {isPassport ? (
                 <>
-                  <button className="btn-ghost w-full" aria-pressed={swapped} onClick={() => setSwapped(!swapped)}><ArrowLeftRight size={17} /> Swap Front / Back</button>
+                  <label className="block text-sm font-semibold">
+                    <span className="flex justify-between"><span>Photos per sheet</span><span className="text-slate-500">{withCopies ? passportCount : 1}</span></span>
+                    <input type="range" className="w-full" min={1} max={40} value={passportCount} onChange={(e) => setPassportCount(Number(e.target.value))} />
+                  </label>
+                  <div className="grid grid-cols-4 gap-2">
+                    {PASSPORT_PRESETS.map((n) => (
+                      <button key={n} className={passportCount === n ? 'btn bg-slate-900 text-white !px-2' : 'btn-ghost !px-2'} onClick={() => setPassportCount(n)}>{n}</button>
+                    ))}
+                  </div>
+                  {check('Include copies', withCopies, setWithCopies)}
                   {check('Cut border', cutBorder, setCutBorder)}
                   <label className="block text-sm font-semibold">
-                    <span className="flex justify-between"><span>Space between cards</span><span className="text-slate-500">{gap} mm</span></span>
-                    <input type="range" className="w-full" min={4} max={40} value={gap} onChange={(e) => setGap(Number(e.target.value))} />
+                    <span className="flex justify-between"><span>Space between photos</span><span className="text-slate-500">{gap} mm</span></span>
+                    <input type="range" className="w-full" min={0} max={10} value={gap} onChange={(e) => setGap(Number(e.target.value))} />
                   </label>
                 </>
-              ) : check('Turn wide photos to fill the page', autoRotate, setAutoRotate)}
+              ) : (
+                <>
+                  {order.copies > 1 && check(`Include all ${order.copies} copies`, withCopies, setWithCopies)}
+                  {order.jobType === 'id_card' ? (
+                    <>
+                      <button className="btn-ghost w-full" aria-pressed={swapped} onClick={() => setSwapped(!swapped)}><ArrowLeftRight size={17} /> Swap Front / Back</button>
+                      {check('Cut border', cutBorder, setCutBorder)}
+                      <label className="block text-sm font-semibold">
+                        <span className="flex justify-between"><span>Space between cards</span><span className="text-slate-500">{gap} mm</span></span>
+                        <input type="range" className="w-full" min={4} max={40} value={gap} onChange={(e) => setGap(Number(e.target.value))} />
+                      </label>
+                    </>
+                  ) : check('Turn wide photos to fill the page', autoRotate, setAutoRotate)}
+                </>
+              )}
               <div className="space-y-2">
                 {imagePages.map((p, i) => (
                   <div key={p.path} className="flex gap-2">
@@ -269,7 +365,7 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
       {printEnabled && createPortal(<div ref={printRoot} className="print-root">{printSheets}</div>, document.body)}
 
       {editingPage?.edit && sources[editingPage.path] && (
-        <CornerEditor source={sources[editingPage.path]} edit={editingPage.edit} kind={order.jobType} title={`Re-crop #${order.token} ${editingPage.role}`}
+        <CornerEditor source={sources[editingPage.path]} edit={editingPage.edit} kind={order.jobType} title={`Re-crop #${String(order.token).padStart(3, '0')} ${editingPage.role}`}
           onCancel={() => setEditing(null)} onSave={(e) => saveEdit(editingPage.path, e)} />
       )}
     </div>

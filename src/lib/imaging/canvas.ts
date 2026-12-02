@@ -5,7 +5,7 @@ import { detectDocument, type DetectKind } from './detect';
 import { fullQuad, insetQuad } from './geometry';
 import { autoEnhance } from './enhance';
 import type { Pixels } from './pixels';
-import { planWarp, rotatePixels, warpPerspective } from './warp';
+import { flatten, planWarp, rotatePixels, warpPerspective } from './warp';
 
 export function makeCanvas(width: number, height: number) {
   const c = document.createElement('canvas');
@@ -40,23 +40,44 @@ export async function loadImage(blob: Blob): Promise<HTMLCanvasElement> {
     const scale = Math.min(1, LIMITS.uploadMaxWidth / img.naturalWidth, LIMITS.uploadMaxHeight / img.naturalHeight);
     const c = makeCanvas(Math.round(img.naturalWidth * scale), Math.round(img.naturalHeight * scale));
     const ctx = ctx2d(c);
-    ctx.fillStyle = '#fff'; // transparent PNGs become white, not black
-    ctx.fillRect(0, 0, c.width, c.height);
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height); // transparency preserved
     return c;
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
+/** JPEG cannot store alpha, so paint on white first (matches `renderPage` flattening). */
 export function toJpeg(c: HTMLCanvasElement, quality = LIMITS.jpegQuality): Promise<Blob> {
+  const flat = makeCanvas(c.width, c.height);
+  const ctx = ctx2d(flat);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, flat.width, flat.height);
+  ctx.drawImage(c, 0, 0);
   return new Promise((resolve, reject) =>
-    c.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not compress image'))), 'image/jpeg', quality));
+    flat.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not compress image'))), 'image/jpeg', quality));
+}
+
+/** PNG output preserves transparency (passport background removal). */
+export function toPng(c: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) =>
+    c.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not encode PNG'))), 'image/png'));
+}
+
+/** Opaque copy of a (possibly transparent) canvas on a solid background. */
+export function flattenCanvas(c: HTMLCanvasElement, bgColor: string): HTMLCanvasElement {
+  const out = makeCanvas(c.width, c.height);
+  const ctx = ctx2d(out);
+  ctx.fillStyle = bgColor;
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.drawImage(c, 0, 0);
+  return out;
 }
 
 /** Run auto-detection and choose a sensible starting crop. */
 export function suggestQuad(c: HTMLCanvasElement, kind: DetectKind): { quad: Quad; detected: boolean } {
+  if (kind === 'passport_photo') return { quad: suggestPassportQuad(c), detected: false };
   const found = detectDocument(readPixels(c), kind);
   // Photos for "document" jobs are only cropped when we are quite sure.
   const need = kind === 'id_card' ? 0.55 : 0.72;
@@ -64,12 +85,40 @@ export function suggestQuad(c: HTMLCanvasElement, kind: DetectKind): { quad: Qua
   return { quad: kind === 'id_card' ? insetQuad() : fullQuad(), detected: false };
 }
 
+/**
+ * Passport starting crop: centered 4:5 portrait with headroom for the head + shoulders.
+ * (No face model is bundled; users can drag/zoom with the corner editor + zoom.)
+ */
+export function suggestPassportQuad(c: { width: number; height: number }): Quad {
+  const target = 4 / 5; // w/h
+  const sw = c.width, sh = c.height;
+  let ch = sh * 0.92;
+  let cw = ch * target;
+  if (cw > sw * 0.98) { cw = sw * 0.98; ch = cw / target; }
+  if (ch > sh) { ch = sh; cw = ch * target; }
+  const left = (sw - cw) / 2;
+  const top = Math.max(0, (sh - ch) * 0.14); // a little headroom above the head
+  const nx = (x: number) => x / sw, ny = (y: number) => y / sh;
+  return [
+    { x: nx(left), y: ny(top) },
+    { x: nx(left + cw), y: ny(top) },
+    { x: nx(left + cw), y: ny(top + ch) },
+    { x: nx(left), y: ny(top + ch) },
+  ];
+}
+
+/** Default studio background for passport photos (Bangladesh passport blue). */
+export const PASSPORT_DEFAULT_BG = '#2B7DE9';
+
 /** original photo + edit  ->  straightened (and optionally enhanced) pixels */
 export function renderPage(source: HTMLCanvasElement, edit: PageEdit, kind: DetectKind): Pixels {
   const plan = planWarp(source, edit.quad, kind);
   let out = warpPerspective(readPixels(source), plan.quad, plan.width, plan.height);
   if (edit.enhance) out = autoEnhance(out, kind);
-  return rotatePixels(out, edit.rotation);
+  out = rotatePixels(out, edit.rotation);
+  // always emit opaque output: passport on chosen studio color, everything else on white
+  out = flatten(out, kind === 'passport_photo' ? (edit.background ?? PASSPORT_DEFAULT_BG) : '#FFFFFF');
+  return out;
 }
 
 /** Lets the browser paint a spinner before a heavy synchronous step. */

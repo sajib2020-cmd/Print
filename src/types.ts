@@ -4,15 +4,37 @@ export interface Point { x: number; y: number }
 export type Quad = [Point, Point, Point, Point];
 
 export type Rotation = 0 | 90 | 180 | 270;
-export type JobType = 'id_card' | 'document';
+/** `id_card` = NID front+back, `document` = photos/PDF, `passport_photo` = 40x50mm studio photo. */
+export type JobType = 'id_card' | 'document' | 'passport_photo';
 export type ColorMode = 'color' | 'bw';
 export type PageRole = 'front' | 'back' | 'page';
+
+/** Output paper. Millimetres. A4 210x297, A5 148x210, Legal 216x356. */
+export type PaperSize = 'A4' | 'A5' | 'Legal';
+
+export const JOB_TYPES: readonly JobType[] = ['id_card', 'document', 'passport_photo'];
+export const PAPER_SIZES: readonly PaperSize[] = ['A4', 'A5', 'Legal'];
+export const DEFAULT_PAPER: PaperSize = 'A4';
+
+/** Bangladesh passport photo: 40mm x 50mm (4:5). `SMALL` = international 35x45. */
+export const PASSPORT_MM = { w: 40, h: 50 } as const;
+export const PASSPORT_MM_SMALL = { w: 35, h: 45 } as const;
+
+/** Solid studio backgrounds offered for passport photos. */
+export const PASSPORT_BACKGROUNDS = [
+  { id: 'blue', name: 'Blue', nameBn: 'নীল', color: '#2B7DE9' },
+  { id: 'white', name: 'White', nameBn: 'সাদা', color: '#FFFFFF' },
+  { id: 'lightblue', name: 'Light Blue', nameBn: 'হালকা নীল', color: '#7CC2F2' },
+  { id: 'red', name: 'Red', nameBn: 'লাল', color: '#D32F2F' },
+] as const;
 
 /** Non-destructive edit: the original photo is kept and the crop is re-rendered from these values. */
 export interface PageEdit {
   quad: Quad;
   rotation: Rotation;
   enhance: boolean;
+  /** Solid studio background for passport photos (CSS color). Background removal must be applied to the source. */
+  background?: string;
 }
 
 export interface OrderPage {
@@ -30,6 +52,7 @@ export interface Order {
   customerName: string;
   phoneLast4: string;
   jobType: JobType;
+  paperSize: PaperSize;
   copies: number;
   colorMode: ColorMode;
   pages: OrderPage[];
@@ -47,7 +70,20 @@ export interface NewOrder {
   customerName: string;
   phoneLast4: string;
   jobType: JobType;
+  paperSize: PaperSize;
   copies: number;
   colorMode: ColorMode;
   pages: NewPage[];
 }
+
+/** Shop-wide settings stored in Supabase `shop_settings`. */
+export interface ShopSettings {
+  notice: string;
+  noticeActive: boolean;
+  dailyTokenReset: boolean;
+}
+
+export const DEFAULT_SHOP_SETTINGS: ShopSettings = { notice: '', noticeActive: false, dailyTokenReset: false };
+
+/** `#001`, `#002`, ... token shown to customers + staff. */
+export const formatToken = (n: number): string => `#${String(n).padStart(3, '0')}`;

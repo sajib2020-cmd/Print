@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from '../../config';
-import type { Order, OrderPage } from '../../types';
+import { DEFAULT_SHOP_SETTINGS, type Order, type OrderPage, type PaperSize, type ShopSettings } from '../../types';
 import { dhakaDay } from '../id';
 import type { Backend } from './types';
 
@@ -18,6 +18,7 @@ interface Row {
   customer_name: string;
   phone_last4: string;
   job_type: Order['jobType'];
+  paper_size?: Order['paperSize'];
   copies: number;
   color_mode: Order['colorMode'];
   pages: OrderPage[];
@@ -25,7 +26,8 @@ interface Row {
 
 const toOrder = (r: Row): Order => ({
   id: r.id, token: r.token, createdAt: r.created_at, customerName: r.customer_name,
-  phoneLast4: r.phone_last4, jobType: r.job_type, copies: r.copies, colorMode: r.color_mode, pages: r.pages,
+  phoneLast4: r.phone_last4, jobType: r.job_type, paperSize: r.paper_size ?? 'A4',
+  copies: r.copies, colorMode: r.color_mode, pages: r.pages,
 });
 
 function withTimeout<T>(p: PromiseLike<T>, ms: number): Promise<T> {
@@ -99,10 +101,12 @@ export function createSupabaseBackend(): Backend {
       let done = 0;
       const pages: OrderPage[] = order.pages.map((p, i) => {
         const isPdf = p.blob.type === 'application/pdf';
-        const mime = isPdf ? 'application/pdf' : 'image/jpeg';
+        const isPng = p.blob.type === 'image/png';
+        const mime = isPdf ? 'application/pdf' : isPng ? 'image/png' : 'image/jpeg';
+        const ext = isPdf ? 'pdf' : isPng ? 'png' : 'jpg';
         return {
           role: p.role, name: p.name, mime, edit: isPdf ? null : p.edit,
-          path: `${day}/${order.id}/${i}-${p.role}.${isPdf ? 'pdf' : 'jpg'}`,
+          path: `${day}/${order.id}/${i}-${p.role}.${ext}`,
         };
       });
       // Three uploads at a time: quick, without choking a weak mobile connection.
@@ -127,6 +131,7 @@ export function createSupabaseBackend(): Backend {
         p_customer_name: order.customerName,
         p_phone_last4: order.phoneLast4,
         p_job_type: order.jobType,
+        p_paper_size: order.paperSize ?? 'A4',
         p_copies: order.copies,
         p_color_mode: order.colorMode,
         p_pages: pages,
@@ -146,8 +151,17 @@ export function createSupabaseBackend(): Backend {
         .channel('orders-queue')
         .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => onChange())
         .subscribe((status) => { if (status === 'SUBSCRIBED') onChange(); });
-      // Safety net if the realtime socket drops (sleeping PC, router restart...).
-      const timer = window.setInterval(onChange, 15_000);
+      // Safety net if the realtime socket drops (sleeping PC, router restart...). Poll every 4s.
+      const timer = window.setInterval(onChange, 4_000);
+      return () => { window.clearInterval(timer); void sb.removeChannel(channel); };
+    },
+
+    subscribeSettings(onChange) {
+      const channel = sb
+        .channel('shop-settings')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'shop_settings' }, () => onChange())
+        .subscribe((status) => { if (status === 'SUBSCRIBED') onChange(); });
+      const timer = window.setInterval(onChange, 4_000);
       return () => { window.clearInterval(timer); void sb.removeChannel(channel); };
     },
 
@@ -157,9 +171,20 @@ export function createSupabaseBackend(): Backend {
       return data;
     },
 
+    async getSignedUrl(path, expiresInSeconds = 3600) {
+      const { data, error } = await bucket().createSignedUrl(path, expiresInSeconds);
+      if (error) throw error;
+      return data.signedUrl;
+    },
+
     async updatePages(orderId, pages) {
       // Server-side sanitise: only `edit` can change; storage paths are preserved.
       const { error } = await sb.rpc('update_order_pages', { p_order_id: orderId, p_pages: pages });
+      if (error) throw error;
+    },
+
+    async updatePaperSize(orderId, paperSize) {
+      const { error } = await sb.rpc('update_paper_size', { p_order_id: orderId, p_paper_size: paperSize });
       if (error) throw error;
     },
 
@@ -207,5 +232,30 @@ export function createSupabaseBackend(): Backend {
     },
 
     async signOut() { await sb.auth.signOut(); },
+
+    async getShopSettings() {
+      const { data, error } = await sb.from('shop_settings').select('*').eq('id', true).maybeSingle();
+      if (error) throw error;
+      if (!data) return { ...DEFAULT_SHOP_SETTINGS };
+      return {
+        notice: (data.notice as string) ?? '',
+        noticeActive: Boolean(data.notice_active),
+        dailyTokenReset: Boolean(data.daily_token_reset),
+      };
+    },
+
+    async saveShopSettings(settings) {
+      const { error } = await sb.from('shop_settings').update({
+        notice: settings.notice.slice(0, 500),
+        notice_active: settings.noticeActive,
+        daily_token_reset: settings.dailyTokenReset,
+      }).eq('id', true);
+      if (error) throw error;
+    },
+
+    async resetTokens(dailyOnly = false) {
+      const { error } = await sb.rpc('reset_tokens', { p_daily_only: dailyOnly });
+      if (error) throw error;
+    },
   };
 }

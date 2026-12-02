@@ -20,5 +20,5 @@ export const LIMITS = {
   maxPdfBytes: 15 * 1024 * 1024,
   uploadMaxWidth: 1600,
   uploadMaxHeight: 2400,
-  jpegQuality: 0.86,
+  jpegQuality: 0.85,
 };

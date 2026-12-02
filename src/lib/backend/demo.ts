@@ -2,12 +2,13 @@
  * Demo mode (no API keys): queue in localStorage, image files in IndexedDB
  * (photos are too big for localStorage). Works between tabs of ONE browser only.
  */
-import type { Order } from '../../types';
+import { DEFAULT_SHOP_SETTINGS, type Order, type ShopSettings } from '../../types';
 import { dhakaDay } from '../id';
 import type { Backend } from './types';
 
 const ORDERS = 'sajib.demo.orders';
 const COUNTER = 'sajib.demo.counter';
+const SETTINGS = 'sajib.demo.settings';
 const CHANNEL = 'sajib.demo';
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -37,6 +38,10 @@ const read = (): Order[] => {
 
 function write(orders: Order[]) {
   localStorage.setItem(ORDERS, JSON.stringify(orders));
+  broadcast();
+}
+
+function broadcast() {
   if ('BroadcastChannel' in window) {
     const ch = new BroadcastChannel(CHANNEL);
     ch.postMessage('changed');
@@ -44,9 +49,9 @@ function write(orders: Order[]) {
   }
 }
 
-function nextToken(): number {
-  const day = dhakaDay();
-  let saved = { day, last: 100 };
+function nextToken(dailyReset: boolean): number {
+  const day = dailyReset ? dhakaDay() : 'all';
+  let saved = { day, last: 0 };
   try {
     const v = JSON.parse(localStorage.getItem(COUNTER) ?? 'null');
     if (v?.day === day) saved = v;
@@ -61,6 +66,11 @@ async function remove(order: Order) {
   write(read().filter((o) => o.id !== order.id));
 }
 
+const readSettings = (): ShopSettings => {
+  try { return { ...DEFAULT_SHOP_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS) ?? '{}') }; }
+  catch { return { ...DEFAULT_SHOP_SETTINGS }; }
+};
+
 export const demoBackend: Backend = {
   mode: 'demo',
   async submit(order, onProgress) {
@@ -74,7 +84,7 @@ export const demoBackend: Backend = {
       pages.push({ role: p.role, name: p.name, mime: p.blob.type, path, edit: p.edit });
       onProgress?.(i + 1, order.pages.length);
     }
-    const token = nextToken();
+    const token = nextToken(readSettings().dailyTokenReset);
     const { pages: _drop, ...meta } = order;
     write([...read(), { ...meta, token, createdAt: new Date().toISOString(), pages }]);
     return token;
@@ -87,7 +97,15 @@ export const demoBackend: Backend = {
     if (ch) ch.onmessage = () => onChange();
     const onStorage = (e: StorageEvent) => { if (e.key === ORDERS) onChange(); };
     window.addEventListener('storage', onStorage);
-    const timer = window.setInterval(onChange, 5000);
+    const timer = window.setInterval(onChange, 4_000);
+    return () => { ch?.close(); window.removeEventListener('storage', onStorage); window.clearInterval(timer); };
+  },
+  subscribeSettings(onChange) {
+    const ch = 'BroadcastChannel' in window ? new BroadcastChannel(CHANNEL) : null;
+    if (ch) ch.onmessage = () => onChange();
+    const onStorage = (e: StorageEvent) => { if (e.key === SETTINGS) onChange(); };
+    window.addEventListener('storage', onStorage);
+    const timer = window.setInterval(onChange, 4_000);
     return () => { ch?.close(); window.removeEventListener('storage', onStorage); window.clearInterval(timer); };
   },
   async getFile(path) {
@@ -95,8 +113,15 @@ export const demoBackend: Backend = {
     if (!blob) throw new Error('File not found');
     return blob;
   },
+  async getSignedUrl(path) {
+    const blob = await tx<Blob | undefined>('readonly', (s) => s.get(path));
+    return blob ? URL.createObjectURL(blob) : '';
+  },
   async updatePages(orderId, pages) {
     write(read().map((o) => (o.id === orderId ? { ...o, pages } : o)));
+  },
+  async updatePaperSize(orderId, paperSize) {
+    write(read().map((o) => (o.id === orderId ? { ...o, paperSize } : o)));
   },
   deleteOrder: remove,
   async purgeOlderThan(hours) {
@@ -106,4 +131,17 @@ export const demoBackend: Backend = {
   async isSignedIn() { return true; },
   async signIn() {},
   async signOut() {},
+  async getShopSettings() { return readSettings(); },
+  async saveShopSettings(settings) {
+    localStorage.setItem(SETTINGS, JSON.stringify(settings));
+    broadcast();
+  },
+  async resetTokens(dailyOnly = false) {
+    if (dailyOnly) {
+      const v = JSON.parse(localStorage.getItem(COUNTER) ?? 'null');
+      if (v?.day === dhakaDay() || v?.day === 'all') localStorage.setItem(COUNTER, JSON.stringify({ ...v, last: 0 }));
+    } else {
+      localStorage.removeItem(COUNTER);
+    }
+  },
 };

@@ -10,7 +10,7 @@ import type { Point, Quad } from '../../types';
 import type { Pixels } from './pixels';
 import { isConvex, orderCorners, quadArea } from './geometry';
 
-export type DetectKind = 'id_card' | 'document';
+export type DetectKind = 'id_card' | 'document' | 'passport_photo';
 
 export interface Detection {
   quad: Quad;         // normalised
@@ -204,8 +204,8 @@ export function detectDocument(src: Pixels, kind: DetectKind): Detection | null 
     pairs.push([i, j]);
   }
 
-  const target = kind === 'id_card' ? 85.6 / 54 : Math.SQRT2;
-  const spread = kind === 'id_card' ? 0.4 : 0.6;
+  const target = kind === 'id_card' ? 85.6 / 54 : kind === 'passport_photo' ? 4 / 5 : Math.SQRT2;
+  const spread = kind === 'id_card' ? 0.4 : kind === 'passport_photo' ? 0.4 : 0.6;
   let best: { quad: Quad; score: number; conf: number } | null = null;
   const cache = new Map<string, number>();
   const support = (a: Point, b: Point) => {
