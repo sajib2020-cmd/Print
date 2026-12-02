@@ -6,6 +6,11 @@ import type { Backend } from './types';
 
 const BUCKET = 'uploads';
 
+/** Only ever delete folders shaped `<day>/<order-uuid>` inside the uploads bucket. */
+const ORDER_FOLDER = /^\d{4}-\d{2}-\d{2}\/[0-9a-fA-F-]{36}$/;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 interface Row {
   id: string;
   token: number;
@@ -34,23 +39,50 @@ export function createSupabaseBackend(): Backend {
   const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
   const bucket = () => sb.storage.from(BUCKET);
 
-  /** Delete every file in one order folder and confirm that nothing is left. */
+  /** Delete every file in one order folder (paging until empty) and confirm nothing is left. */
   async function removeFolder(folder: string) {
-    const before = await bucket().list(folder, { limit: 100 });
-    if (before.error) throw before.error;
-    if (before.data.length) {
-      const res = await bucket().remove(before.data.map((f) => `${folder}/${f.name}`));
+    if (!ORDER_FOLDER.test(folder)) throw new Error(`Refusing to delete unexpected folder: ${folder}`);
+    for (let round = 0; round < 100; round++) {
+      const { data, error } = await bucket().list(folder, { limit: 100 });
+      if (error) throw error;
+      if (!data.length) return;
+      const res = await bucket().remove(data.map((f) => `${folder}/${f.name}`));
       if (res.error) throw res.error;
+      await sleep(50); // let storage settle before re-listing
     }
-    const after = await bucket().list(folder, { limit: 100 });
-    if (after.error) throw after.error;
-    if (after.data.length) throw new Error('Some files could not be deleted');
+    throw new Error('Some files could not be deleted');
   }
 
   const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/'));
 
+  /** List a storage folder fully, paging until exhausted. */
+  async function listAll(folder: string): Promise<string[]> {
+    const names: string[] = [];
+    for (let offset = 0; ; offset += 1000) {
+      const { data, error } = await bucket().list(folder, { limit: 1000, offset });
+      if (error) throw error;
+      names.push(...data.map((d) => d.name));
+      if (data.length < 1000) break;
+    }
+    return names;
+  }
+
   async function deleteOrder(order: Order) {
-    for (const folder of new Set(order.pages.map((p) => folderOf(p.path)))) await removeFolder(folder);
+    // Re-read the stored pages; never trust caller-supplied paths for a folder delete.
+    const { data: row } = await sb.from('orders').select('pages').eq('id', order.id).maybeSingle();
+    const stored = ((row?.pages as OrderPage[] | undefined) ?? []).map((p) => p.path);
+    const fromArg = order.pages.map((p) => p.path);
+    const folders = new Set<string>();
+    for (const path of [...stored, ...fromArg]) {
+      const folder = folderOf(path);
+      if (ORDER_FOLDER.test(folder)) folders.add(folder);
+    }
+    // Also sweep the canonical `<day>/<id>` folder in case pages was emptied.
+    const day = order.createdAt ? dhakaDay(new Date(order.createdAt)) : dhakaDay();
+    const canonical = `${day}/${order.id}`;
+    if (ORDER_FOLDER.test(canonical)) folders.add(canonical);
+
+    for (const folder of folders) await removeFolder(folder);
     const { error } = await sb.from('orders').delete().eq('id', order.id);
     if (error) throw error;
   }
@@ -65,10 +97,14 @@ export function createSupabaseBackend(): Backend {
       try { day = sessionStorage.getItem(key) ?? day; sessionStorage.setItem(key, day); } catch { /* private mode */ }
 
       let done = 0;
-      const pages: OrderPage[] = order.pages.map((p, i) => ({
-        role: p.role, name: p.name, mime: p.blob.type, edit: p.edit,
-        path: `${day}/${order.id}/${i}-${p.role}.${p.blob.type === 'application/pdf' ? 'pdf' : 'jpg'}`,
-      }));
+      const pages: OrderPage[] = order.pages.map((p, i) => {
+        const isPdf = p.blob.type === 'application/pdf';
+        const mime = isPdf ? 'application/pdf' : 'image/jpeg';
+        return {
+          role: p.role, name: p.name, mime, edit: isPdf ? null : p.edit,
+          path: `${day}/${order.id}/${i}-${p.role}.${isPdf ? 'pdf' : 'jpg'}`,
+        };
+      });
       // Three uploads at a time: quick, without choking a weak mobile connection.
       let next = 0;
       const worker = async () => {
@@ -78,6 +114,7 @@ export function createSupabaseBackend(): Backend {
             bucket().upload(pages[i].path, order.pages[i].blob, { contentType: pages[i].mime, upsert: false }),
             90_000,
           );
+          // (content type is normalised to image/jpeg or application/pdf above)
           // A retry after a dropped connection may find the file already there.
           if (error && !/exists|duplicate/i.test(error.message)) throw error;
           onProgress?.(++done, pages.length);
@@ -121,7 +158,8 @@ export function createSupabaseBackend(): Backend {
     },
 
     async updatePages(orderId, pages) {
-      const { error } = await sb.from('orders').update({ pages }).eq('id', orderId);
+      // Server-side sanitise: only `edit` can change; storage paths are preserved.
+      const { error } = await sb.rpc('update_order_pages', { p_order_id: orderId, p_pages: pages });
       if (error) throw error;
     },
 
@@ -134,17 +172,20 @@ export function createSupabaseBackend(): Backend {
       for (const row of old.data as Row[]) await deleteOrder(toOrder(row));
 
       // Orphans: files uploaded by customers who lost connection before the order was created.
-      const days = await bucket().list('', { limit: 100 });
-      if (days.error) throw days.error;
+      const days = await listAll('');
       const live = await sb.from('orders').select('id');
       if (live.error) throw live.error;
       const liveIds = new Set((live.data as { id: string }[]).map((r) => r.id));
+      const cutoffDay = dhakaDay(cutoff);
       // Only whole days that ended before the cutoff.
-      for (const d of days.data) {
-        if (d.name >= dhakaDay(cutoff)) continue;
-        const folders = await bucket().list(d.name, { limit: 1000 });
-        if (folders.error) throw folders.error;
-        for (const f of folders.data) if (!liveIds.has(f.name)) await removeFolder(`${d.name}/${f.name}`);
+      for (const dayName of days) {
+        if (dayName >= cutoffDay) continue;
+        for (const name of await listAll(dayName)) {
+          if (liveIds.has(name)) continue;
+          const folder = `${dayName}/${name}`;
+          if (!ORDER_FOLDER.test(folder)) continue;
+          await removeFolder(folder);
+        }
       }
     },
 
