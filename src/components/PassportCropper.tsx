@@ -1,13 +1,16 @@
 /**
  * Passport cropper: LOCKED 4:5 (40mm×50mm) aspect ratio.
- * Only vertical positioning (up/down headroom) + zoom are adjustable; shape can never be distorted.
+ * Adjustments: vertical headroom (up/down), zoom, straightening tilt
+ * (-25°..+25°, 0.5° steps), ±90° orientation fixes, and studio background.
+ * The shape can never be distorted.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, X } from 'lucide-react';
-import type { PageEdit, Quad } from '../types';
+import { Check, LoaderCircle, RotateCcw, RotateCw, Sparkles, X } from 'lucide-react';
+import type { PageEdit, Quad, Rotation } from '../types';
+import { PASSPORT_BACKGROUNDS, PASSPORT_TILT_LIMIT } from '../types';
 import Modal from './Modal';
-import { PASSPORT_DEFAULT_BG } from '../lib/imaging/canvas';
-import { PASSPORT_BACKGROUNDS } from '../types';
+import { PASSPORT_DEFAULT_BG, pixelsToCanvas, renderPage, rotateCanvas } from '../lib/imaging/canvas';
+import { suggestPassport } from '../lib/imaging/face';
 
 interface Props {
   source: HTMLCanvasElement;
@@ -19,23 +22,17 @@ interface Props {
 
 const TARGET = 4 / 5; // w/h
 
-/** Build a locked 4:5 rectangle quad (normalised 0..1), centered horizontally, `dy` shifted, `zoom`ed. */
+/** Build a locked 4:5 rectangle quad (normalised 0..1), horizontally centred, shifted by `dy`, `zoom`ed. */
 export function passportQuad(srcW: number, srcH: number, dy: number, zoom: number): Quad {
-  const imgAspect = srcW / srcH;
-  // crop height as fraction of image, then width to force 4:5 in pixel space
-  let ch = 0.92 / Math.max(zoom, 0.5); // base crop height fraction
-  let cw = (ch * srcH * TARGET) / srcW; // width fraction to make pixel ratio 4:5
-  // keep crop inside image; adjust so both fit
+  let ch = 0.92 / Math.max(zoom, 0.5);
+  let cw = (ch * srcH * TARGET) / srcW;
   const fit = Math.min(1 / cw, 1 / ch, 1);
   cw *= fit; ch *= fit;
-  // re-fit width after clamping width
   if (cw > 0.98) { cw = 0.98; ch = (cw * srcW) / (TARGET * srcH); }
   if (ch > 0.98) { ch = 0.98; cw = (ch * srcH * TARGET) / srcW; }
   const left = Math.max(0, Math.min((1 - cw) / 2, 1 - cw));
-  // vertical shift `dy` in fractions; clamp so crop stays inside
   const topMax = 1 - ch;
-  const baseTop = Math.max(0, (1 - ch) * 0.5 - (imgAspect >= TARGET ? 0 : 0));
-  const top = Math.max(0, Math.min(topMax, baseTop + dy));
+  const top = Math.max(0, Math.min(topMax, (1 - ch) * 0.5 + dy));
   return [
     { x: left, y: top },
     { x: left + cw, y: top },
@@ -44,27 +41,91 @@ export function passportQuad(srcW: number, srcH: number, dy: number, zoom: numbe
   ];
 }
 
+/** Convert a saved quad back into the editor's dy/zoom controls. */
+function paramsFromQuad(quad: Quad): { dy: number; zoom: number } {
+  const ys = quad.map((p) => p.y);
+  const ch = Math.min(0.98, Math.max(0.02, Math.max(...ys) - Math.min(...ys)));
+  const top = Math.min(...ys);
+  const zoom = Math.max(0.5, Math.min(2.5, 0.92 / ch));
+  const fitted = 0.92 / zoom;
+  return { dy: Math.max(-0.5, Math.min(0.5, top - (1 - fitted) / 2)), zoom };
+}
+
 export default function PassportCropper({ source, edit, title = 'Passport crop', onSave, onCancel }: Props) {
-  const [dy, setDy] = useState(0); // vertical shift, fraction
-  const [zoom, setZoom] = useState(1); // >1 zoom in
+  const initial = useMemo(() => paramsFromQuad(edit.quad), [edit.quad]);
+  const [dy, setDy] = useState(initial.dy);
+  const [zoom, setZoom] = useState(initial.zoom);
+  const [tilt, setTilt] = useState(Math.max(-PASSPORT_TILT_LIMIT, Math.min(PASSPORT_TILT_LIMIT, edit.tilt ?? 0)));
+  const [sourceRotation, setSourceRotation] = useState<Rotation>(edit.sourceRotation ?? 0);
   const [background, setBackground] = useState(edit.background ?? PASSPORT_DEFAULT_BG);
+  const [busy, setBusy] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const firstOrientation = useRef(true);
 
-  const quad = useMemo(() => passportQuad(source.width, source.height, dy, zoom), [source.width, source.height, dy, zoom]);
+  const rotSource = useMemo(() => rotateCanvas(source, sourceRotation), [source, sourceRotation]);
+  const quad = useMemo(() => passportQuad(rotSource.width, rotSource.height, dy, zoom), [rotSource.width, rotSource.height, dy, zoom]);
 
-  // live preview
-  const draw = () => {
-    const c = canvasRef.current;
-    if (!c) return;
-    const W = 200, H = 250;
-    c.width = W; c.height = H;
-    const ctx = c.getContext('2d')!;
-    ctx.fillStyle = background; ctx.fillRect(0, 0, W, H);
-    const sx = quad[0].x * source.width, sy = quad[0].y * source.height;
-    const sw = (quad[1].x - quad[0].x) * source.width, sh = (quad[3].y - quad[0].y) * source.height;
-    ctx.drawImage(source, sx, sy, sw, sh, 0, 0, W, H);
+  // Live preview uses the EXACT final render pipeline (crop -> tilt -> flatten).
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const c = canvasRef.current;
+      if (!c) return;
+      try {
+        const out = pixelsToCanvas(renderPage(rotSource, {
+          quad, rotation: 0, enhance: false, background, tilt,
+        }, 'passport_photo'));
+        if (cancelled) return;
+        c.width = 200; c.height = 250;
+        const ctx = c.getContext('2d')!;
+        ctx.fillStyle = background; ctx.fillRect(0, 0, 200, 250);
+        ctx.drawImage(out, 0, 0, 200, 250);
+      } catch {
+        // keep the last good preview
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [rotSource, quad, background, tilt]);
+
+  // After a ±90° orientation fix, re-run auto framing/tilt on the rotated source.
+  useEffect(() => {
+    if (firstOrientation.current) { firstOrientation.current = false; return; }
+    let cancelled = false;
+    void (async () => {
+      setBusy(true);
+      try {
+        const s = await suggestPassport(rotSource);
+        if (cancelled) return;
+        const p = paramsFromQuad(s.quad);
+        setDy(p.dy); setZoom(p.zoom); setTilt(s.tilt);
+      } catch {
+        // keep current manual values
+      } finally {
+        if (!cancelled) setBusy(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [rotSource]);
+
+  const auto = async () => {
+    setBusy(true);
+    try {
+      const s = await suggestPassport(rotSource);
+      const p = paramsFromQuad(s.quad);
+      setDy(p.dy); setZoom(p.zoom); setTilt(s.tilt);
+    } catch {
+      // no detector available: manual controls stay usable
+    } finally {
+      setBusy(false);
+    }
   };
-  useEffect(() => { draw(); });
+
+  const rotate90 = (delta: -90 | 90) => {
+    setSourceRotation((((sourceRotation + delta) % 360) + 360) % 360 as Rotation);
+    setDy(0); setZoom(1);
+  };
+
+  const resetTilt = () => { setTilt(0); setSourceRotation(0); };
 
   return (
     <Modal onClose={onCancel} label={title}>
@@ -73,9 +134,27 @@ export default function PassportCropper({ source, edit, title = 'Passport crop',
           <h2 className="text-lg font-bold">{title}</h2>
           <button className="btn-ghost !px-3" onClick={onCancel} aria-label="Close"><X size={18} /></button>
         </div>
-        <p className="text-xs text-slate-500">Locked 4:5 (40×50mm). Adjust <b>up/down</b> for headroom + <b>zoom</b>; shape never distorts.</p>
+        <p className="text-xs text-slate-500">
+          Locked 4:5 (40×50mm). Auto face-crop + কঙ্কুনি straightening; up/down for headroom, zoom for size. Shape never distorts.
+        </p>
 
-        <canvas ref={canvasRef} className="mx-auto rounded-lg ring-1 ring-slate-300" style={{ width: 200, height: 250 }} />
+        <div className="relative mx-auto w-fit">
+          <canvas ref={canvasRef} className="rounded-lg ring-1 ring-slate-300" style={{ width: 200, height: 250 }} />
+          {busy && <div className="absolute inset-0 flex items-center justify-center rounded-lg bg-white/60"><LoaderCircle className="animate-spin" /></div>}
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          <button className="btn-ghost !px-2 text-sm" onClick={() => void auto()}><Sparkles size={15} /> Auto</button>
+          <button className="btn-ghost !px-2 text-sm" onClick={() => rotate90(-90)}><RotateCcw size={15} /> −90°</button>
+          <button className="btn-ghost !px-2 text-sm" onClick={() => rotate90(90)}><RotateCw size={15} /> +90°</button>
+        </div>
+
+        <label className="block text-sm font-semibold">
+          <span className="flex justify-between"><span>Straighten / কঙ্কুনি tilt</span><span className="tabular-nums text-slate-500">{tilt.toFixed(1)}°</span></span>
+          <input type="range" className="w-full" min={-PASSPORT_TILT_LIMIT} max={PASSPORT_TILT_LIMIT} step={0.5} value={tilt}
+            onChange={(e) => setTilt(Number(e.target.value))} />
+        </label>
+        <button className="btn-ghost w-full text-sm" onClick={resetTilt}><RotateCcw size={15} /> Reset tilt</button>
 
         <label className="block text-sm font-semibold">
           <span className="flex justify-between"><span>Up / Down (headroom)</span><span className="tabular-nums text-slate-500">{Math.round(dy * 100)}</span></span>
@@ -88,7 +167,6 @@ export default function PassportCropper({ source, edit, title = 'Passport crop',
             onChange={(e) => setZoom(Number(e.target.value) / 100)} />
         </label>
 
-        {/* keep background removal + color picker intact */}
         <p className="text-xs font-semibold text-slate-500">Background / পটভূমি</p>
         <div className="grid grid-cols-5 gap-2">
           {PASSPORT_BACKGROUNDS.map((b) => (
@@ -100,7 +178,7 @@ export default function PassportCropper({ source, edit, title = 'Passport crop',
           </label>
         </div>
 
-        <button className="btn-primary mt-2 w-full" onClick={() => onSave({ ...edit, quad, rotation: 0, background })}>
+        <button className="btn-primary mt-2 w-full" onClick={() => onSave({ ...edit, quad, rotation: 0, tilt, sourceRotation, background })}>
           <Check size={18} /> ঠিক আছে / Done
         </button>
       </div>

@@ -1,8 +1,8 @@
 import { cloneElement, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeftRight, CircleCheck, Crop, ExternalLink, FileText, LoaderCircle, Printer, RotateCcw } from 'lucide-react';
-import type { Order, OrderPage, PageEdit, PaperSize } from '../types';
-import { PAPER_SIZES, PASSPORT_BACKGROUNDS } from '../types';
+import { ArrowLeftRight, CircleCheck, Crop, ExternalLink, FileText, LoaderCircle, Printer, RotateCcw, RotateCw } from 'lucide-react';
+import type { Order, OrderPage, PageEdit, PaperSize, Rotation } from '../types';
+import { PAPER_SIZES, PASSPORT_BACKGROUNDS, PASSPORT_TILT_LIMIT } from '../types';
 import type { Backend } from '../lib/backend';
 import { loadImage, nextFrame, pixelsToCanvas, renderPage, toJpeg } from '../lib/imaging/canvas';
 import { adjust, NEUTRAL, type Adjustments } from '../lib/imaging/enhance';
@@ -89,6 +89,7 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
 
   const imagePages = useMemo(() => pages.filter((p) => p.edit), [pages]);
   const loaded = imagePages.every((p) => sources[p.path]);
+  const passportPage = isPassport ? imagePages[0] : undefined;
 
   // Re-render whenever crop or sliders change (debounced while a slider is moving).
   useEffect(() => {
@@ -188,6 +189,22 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
     const page = pages.find((p) => p.path === path);
     if (!page?.edit) return;
     await saveEdit(path, { ...page.edit, background: color });
+  };
+
+  // Admin straightening controls — same values the customer editor writes.
+  const setTilt = async (deg: number) => {
+    if (!passportPage?.edit) return;
+    await saveEdit(passportPage.path, { ...passportPage.edit, tilt: deg });
+  };
+  const rotate90 = async (delta: -90 | 90) => {
+    if (!passportPage?.edit) return;
+    const cur = passportPage.edit.sourceRotation ?? 0;
+    const next = ((((cur + delta) % 360) + 360) % 360) as Rotation;
+    await saveEdit(passportPage.path, { ...passportPage.edit, sourceRotation: next });
+  };
+  const resetTilt = async () => {
+    if (!passportPage?.edit) return;
+    await saveEdit(passportPage.path, { ...passportPage.edit, tilt: 0, sourceRotation: 0 });
   };
 
   const removeBg = async (path: string) => {
@@ -362,6 +379,21 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
                 <button className="btn-ghost w-full text-sm" disabled={removingBg === imagePages[0].path} onClick={() => removeBg(imagePages[0].path)}>
                   {removingBg === imagePages[0].path ? <LoaderCircle className="animate-spin" size={15} /> : null} Remove background (AI)
                 </button>
+
+                {/* Straightening / কঙ্কুনি — same values as the customer's cropper */}
+                <div className="border-t border-slate-200 pt-3 space-y-2">
+                  <p className="text-sm font-semibold">Straighten / কঙ্কুনি tilt</p>
+                  <label className="block text-sm font-semibold">
+                    <span className="flex justify-between"><span>Angle</span><span className="tabular-nums text-slate-500">{(imagePages[0].edit?.tilt ?? 0).toFixed(1)}°</span></span>
+                    <input type="range" className="w-full" min={-PASSPORT_TILT_LIMIT} max={PASSPORT_TILT_LIMIT} step={0.5}
+                      value={imagePages[0].edit?.tilt ?? 0} onChange={(e) => void setTilt(Number(e.target.value))} />
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button className="btn-ghost !px-2 text-sm" onClick={() => void rotate90(-90)}><RotateCcw size={15} /> −90°</button>
+                    <button className="btn-ghost !px-2 text-sm" onClick={() => void rotate90(90)}><RotateCw size={15} /> +90°</button>
+                    <button className="btn-ghost !px-2 text-sm" onClick={() => void resetTilt()}>Reset tilt</button>
+                  </div>
+                </div>
               </div>
             )}
 

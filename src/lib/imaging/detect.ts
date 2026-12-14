@@ -268,3 +268,32 @@ export function detectDocument(src: Pixels, kind: DetectKind): Detection | null 
 
   return { quad, confidence: best.conf };
 }
+
+/**
+ * Estimate photo skew ("কঙ্কুনি") from the strongest near-horizontal/vertical
+ * edges. Returns a small signed angle in degrees, or 0 when there is nothing
+ * reliable to measure (natural backgrounds, faces only, etc.).
+ */
+export function detectTiltDegrees(src: Pixels): number {
+  const e = edges(src);
+  const lines = hough(e);
+  if (!lines.length) return 0;
+  const minVotes = Math.min(e.w, e.h) * 0.12;
+  let sum = 0, weight = 0;
+  for (const line of lines) {
+    if (line.votes < minVotes) continue;
+    // Line direction is the normal + 90°, folded into [-90°, 90°).
+    let dir = line.theta + Math.PI / 2;
+    while (dir >= Math.PI / 2) dir -= Math.PI;
+    while (dir < -Math.PI / 2) dir += Math.PI;
+    // Deviation from the nearest axis (horizontal or vertical).
+    const dev = Math.abs(dir) <= Math.PI / 4
+      ? dir
+      : dir - (dir > 0 ? Math.PI / 2 : -Math.PI / 2);
+    sum += dev * line.votes;
+    weight += line.votes;
+  }
+  if (!weight) return 0;
+  const deg = (sum / weight) * 180 / Math.PI;
+  return Math.max(-25, Math.min(25, Math.round(deg * 2) / 2));
+}

@@ -92,3 +92,50 @@ export function rotatePixels(src: Pixels, r: Rotation): Pixels {
   }
   return out;
 }
+
+/**
+ * Zoom factor needed when a WxH image is rotated by `deg` degrees so that the
+ * output rectangle is completely covered (no empty corner triangles).
+ * Derived from the bounding box of the rotated rectangle.
+ */
+export function tiltScale(w: number, h: number, deg: number): number {
+  const r = Math.abs(deg) * Math.PI / 180;
+  const c = Math.cos(r), s = Math.sin(r);
+  return Math.max(c + (h / w) * s, c + (w / h) * s);
+}
+
+/**
+ * Straighten by an arbitrary angle while auto-zooming into the image so every
+ * empty corner is filled from existing pixels (no black/white wedges).
+ * Output keeps the exact same WxH — essential for the 4:5 passport canvas.
+ */
+export function rotateByAngle(src: Pixels, deg: number): Pixels {
+  if (!deg) return src;
+  const w = src.width, h = src.height;
+  const out = createPixels(w, h);
+  const rad = deg * Math.PI / 180;
+  const cos = Math.cos(rad), sin = Math.sin(rad);
+  const zoom = tiltScale(w, h, deg);
+  const cx = w / 2, cy = h / 2;
+  const s = src.data, d = out.data;
+  let o = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++, o += 4) {
+    const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+    // Inverse rotation of the zoomed image; maps output -> source.
+    let u = (dx * cos + dy * sin) / zoom + cx - 0.5;
+    let v = (-dx * sin + dy * cos) / zoom + cy - 0.5;
+    u = u < 0 ? 0 : u > w - 1 ? w - 1 : u;
+    v = v < 0 ? 0 : v > h - 1 ? h - 1 : v;
+    const x0 = u | 0, y0 = v | 0;
+    const x1 = x0 < w - 1 ? x0 + 1 : x0, y1 = y0 < h - 1 ? y0 + 1 : y0;
+    const fx = u - x0, fy = v - y0;
+    const i00 = (y0 * w + x0) * 4, i10 = (y0 * w + x1) * 4;
+    const i01 = (y1 * w + x0) * 4, i11 = (y1 * w + x1) * 4;
+    for (let k = 0; k < 4; k++) {
+      const top = s[i00 + k] + (s[i10 + k] - s[i00 + k]) * fx;
+      const bot = s[i01 + k] + (s[i11 + k] - s[i01 + k]) * fx;
+      d[o + k] = top + (bot - top) * fy;
+    }
+  }
+  return out;
+}

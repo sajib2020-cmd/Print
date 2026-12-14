@@ -64,14 +64,14 @@ export function PhotoSheet({ img, options, paper = 'A4' }: { img: Rendered & { r
 }
 
 /**
- * Passport-photo A4 grid: `count` copies in clean horizontal rows, thin cut
- * borders/gaps. Never more than 5 photos per row.
+ * Passport-photo A4 grid: `count` copies in clean horizontal rows, max 5 per row.
  *
- * Refined margins (all subtle, printer-safe):
- *   SIDE = 3mm (was 1mm)  -> balanced left/right borders, away from edge clipping
- *   TOP  = 4mm (was 8mm)  -> grid starts higher with minimal top breathing room
- *   gap  = 1mm (was 2mm)  -> smaller spacing between photos
- * For 5 × 40mm photos: 3 + 200 + (4 × 1) + 3 = 207mm, safely inside 210mm.
+ *   TOP  = 0mm            -> the sheet itself carries `margin-top: 0.25mm`
+ *                            (see `.passport-sheet` in index.css + @page margin: 0),
+ *                            so the first row starts exactly 0.25mm from the paper top.
+ *   SIDE = 3mm            -> balanced left/right borders, safe from clipping.
+ *   gap  = 1mm            -> compact spacing, clamped to fit 5 × 40mm in 210mm.
+ * For a full row: 3 + 200 + (4 × 1) + 3 = 207mm, safely inside 210mm.
  */
 export function PassportSheet({ img, count = 5, paper = 'A4', gap = 1, border = true, photo = PASSPORT }:
   { img: Rendered; count?: number; paper?: PaperSize; gap?: number; border?: boolean; photo?: { w: number; h: number } }) {
@@ -80,7 +80,7 @@ export function PassportSheet({ img, count = 5, paper = 'A4', gap = 1, border = 
   const pw = photo.w, ph = photo.h;
 
   const SIDE = 3; // symmetric left/right safe margin (mm)
-  const TOP = 4;  // minimal top margin (mm)
+  const TOP = 0;  // top offset is the sheet's 0.25mm margin, not internal padding
   const perRow = Math.min(5, n); // up to 5 photos per row
 
   // Clamp spacing so a full row always fits between the side margins.
@@ -91,12 +91,12 @@ export function PassportSheet({ img, count = 5, paper = 'A4', gap = 1, border = 
   const rows = Math.ceil(n / perRow);
   const usedH = rows * ph + (rows - 1) * cellGap;
 
-  // Centred horizontally for balanced borders; pulled up for a clean top edge.
+  // Centred horizontally; starts at the top of the sheet (which is 0.25mm down).
   const offX = Math.max(SIDE, (W - usedW) / 2);
   const offY = Math.max(0, Math.min(TOP, (H - usedH) / 2));
 
   return (
-    <div className="sheet" style={sheetStyle(paper)}>
+    <div className="sheet passport-sheet" style={{ ...sheetStyle(paper), marginTop: '0.25mm' }}>
       {Array.from({ length: n }, (_, i) => {
         const col = i % perRow, row = Math.floor(i / perRow);
         return <Placed key={i} img={img}

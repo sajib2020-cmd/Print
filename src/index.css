@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Hind Siliguri", "Noto Sans Bengali", system-ui, sans-serif;
+  --font-sans: "Hind Siliguri", "Noto Sans Bengali", "Tiro Bangla", "Plus Jakarta Sans", system-ui, sans-serif;
 }
 
 @layer base {
@@ -35,8 +35,7 @@
 .cut-border { position: absolute; border: 0.2mm dashed #8a8a8a; pointer-events: none; }
 .print-root { display: none; }
 
-/* On-screen A4 previews: fluid shell, untouched physical mm canvas inside.
-   Width/height come from JS scale; aspect-ratio keeps it exact when shrinking. */
+/* On-screen A4 previews: fluid shell, untouched physical mm canvas inside. */
 .sheet-preview-stack {
   display: flex;
   flex-direction: column;
@@ -65,7 +64,7 @@
   html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
   body > *:not(.print-root) { display: none !important; }
   .print-root { display: block; }
-  /* PDF crop mode: hide the normal sheets, print only the cropped-image root. */
+  /* PDF crop mode: hide normal sheets, print only the cropped-image root. */
   body.printing-pdf .print-root:not(.pdf-print-root) { display: none !important; }
   .print-root .sheet {
     margin: 0 !important;
@@ -79,19 +78,34 @@
   .print-root .sheet:last-child { break-after: auto; }
   .print-root .sheet img { max-width: none !important; }
   .sheet-preview-stack { display: none !important; }
+
+  /* Passport A4: TRUE 0.25mm top margin on the sheet. The matching negative
+     bottom margin keeps the 297mm flow height so no blank second page appears. */
+  .print-root .passport-sheet {
+    margin-top: 0.25mm !important;
+    margin-bottom: -0.25mm !important;
+  }
 }
 
 /* ------------------------------------------------------------------ Customer notice */
 /*
- * Deliberately UNLAYERED. Tailwind's preflight lives in @layer base and resets
- * headings, paragraphs and lists. Unlayered rules beat every layer, so these
- * styles are never wiped out by Tailwind. Inline style="..." attributes from
- * the shopkeeper still win over these rules, so custom colours/fonts/spacing
- * survive exactly as typed. Used identically by /upload and /admin preview.
+ * UNLAYERED + high specificity. Tailwind's preflight is in @layer base and
+ * resets headings / lists / paragraphs; unlayered CSS always wins over a
+ * layer, so these rules are never wiped out. Inline style="..." attributes
+ * and later custom classes still win over these rules (no !important here),
+ * so the shopkeeper's EXACT colours and fonts survive in /upload and in the
+ * /admin Settings preview, which renders the exact same component.
  */
+.customer-notice-render,
+.customer-notice-render *,
 .customer-notice-content,
-.notice-html {
-  font-family: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, sans-serif;
+.customer-notice-content * {
+  font-family: 'Hind Siliguri', 'Noto Sans Bengali', 'Tiro Bangla', 'Plus Jakarta Sans', system-ui, sans-serif;
+  box-sizing: border-box;
+}
+
+.customer-notice-render,
+.customer-notice-content {
   font-size: 15px;
   line-height: 1.75;
   color: #78350f;
@@ -100,34 +114,33 @@
   border-radius: 12px;
   padding: 12px 14px;
   overflow-wrap: anywhere;
-  word-break: break-word;
 }
 
-.customer-notice-content h1, .notice-html h1 { font-size: 1.7rem; line-height: 1.25; font-weight: 700; margin: 0.2rem 0 0.55rem; }
-.customer-notice-content h2, .notice-html h2 { font-size: 1.45rem; line-height: 1.3; font-weight: 700; margin: 0.2rem 0 0.5rem; }
-.customer-notice-content h3, .notice-html h3 { font-size: 1.2rem; line-height: 1.35; font-weight: 700; margin: 0.2rem 0 0.45rem; }
-.customer-notice-content h4, .notice-html h4 { font-size: 1.05rem; line-height: 1.4; font-weight: 700; margin: 0.2rem 0 0.4rem; }
-.customer-notice-content p, .notice-html p { margin: 0 0 0.6rem; }
-.customer-notice-content p:last-child, .notice-html p:last-child { margin-bottom: 0; }
-.customer-notice-content b, .customer-notice-content strong, .notice-html b, .notice-html strong { font-weight: 700; }
-.customer-notice-content i, .customer-notice-content em, .notice-html i, .notice-html em { font-style: italic; }
-.customer-notice-content u, .notice-html u { text-decoration: underline; }
-.customer-notice-content ul, .notice-html ul { list-style: disc; margin: 0.35rem 0 0.6rem; padding-left: 1.4rem; }
-.customer-notice-content ol, .notice-html ol { list-style: decimal; margin: 0.35rem 0 0.6rem; padding-left: 1.4rem; }
-.customer-notice-content li, .notice-html li { list-style: inherit; margin: 0.15rem 0; }
-.customer-notice-content a, .notice-html a { color: #1d4ed8; text-decoration: underline; }
-.customer-notice-content hr, .notice-html hr { border: 0; border-top: 1px solid #fcd34d; margin: 0.65rem 0; }
-.customer-notice-content table, .notice-html table { width: 100%; border-collapse: collapse; margin: 0.5rem 0; font-size: 0.95em; }
-.customer-notice-content th, .notice-html th,
-.customer-notice-content td, .notice-html td { border: 1px solid #fcd34d; padding: 0.35rem 0.5rem; text-align: left; vertical-align: top; }
-.customer-notice-content th, .notice-html th { background: #fef3c7; font-weight: 700; }
-.customer-notice-content mark, .notice-html mark { background: #fde68a; color: inherit; padding: 0 0.15rem; border-radius: 3px; }
-.customer-notice-content small, .notice-html small { font-size: 0.85em; }
-.customer-notice-content sub, .customer-notice-content sup, .notice-html sub, .notice-html sup { font-size: 0.75em; }
+.customer-notice-render h1, .customer-notice-content h1 { font-size: 1.7rem; line-height: 1.25; font-weight: 700; margin: 0.2rem 0 0.55rem; }
+.customer-notice-render h2, .customer-notice-content h2 { font-size: 1.45rem; line-height: 1.3; font-weight: 700; margin: 0.2rem 0 0.5rem; }
+.customer-notice-render h3, .customer-notice-content h3 { font-size: 1.2rem; line-height: 1.35; font-weight: 700; margin: 0.2rem 0 0.45rem; }
+.customer-notice-render h4, .customer-notice-content h4 { font-size: 1.05rem; line-height: 1.4; font-weight: 700; margin: 0.2rem 0 0.4rem; }
+.customer-notice-render p, .customer-notice-content p { margin: 0 0 0.6rem; }
+.customer-notice-render p:last-child, .customer-notice-content p:last-child { margin-bottom: 0; }
+.customer-notice-render b, .customer-notice-render strong, .customer-notice-content b, .customer-notice-content strong { font-weight: 700; }
+.customer-notice-render i, .customer-notice-render em, .customer-notice-content i, .customer-notice-content em { font-style: italic; }
+.customer-notice-render u, .customer-notice-content u { text-decoration: underline; }
+.customer-notice-render ul, .customer-notice-content ul { list-style: disc; margin: 0.35rem 0 0.6rem; padding-left: 1.4rem; }
+.customer-notice-render ol, .customer-notice-content ol { list-style: decimal; margin: 0.35rem 0 0.6rem; padding-left: 1.4rem; }
+.customer-notice-render li, .customer-notice-content li { list-style: inherit; margin: 0.15rem 0; }
+.customer-notice-render a, .customer-notice-content a { color: #1d4ed8; text-decoration: underline; }
+.customer-notice-render hr, .customer-notice-content hr { border: 0; border-top: 1px solid #fcd34d; margin: 0.65rem 0; }
+.customer-notice-render table, .customer-notice-content table { width: 100%; border-collapse: collapse; margin: 0.5rem 0; font-size: 0.95em; }
+.customer-notice-render th, .customer-notice-content th,
+.customer-notice-render td, .customer-notice-content td { border: 1px solid #fcd34d; padding: 0.35rem 0.5rem; text-align: left; vertical-align: top; }
+.customer-notice-render th, .customer-notice-content th { background: #fef3c7; font-weight: 700; }
+.customer-notice-render mark, .customer-notice-content mark { background: #fde68a; color: inherit; padding: 0 0.15rem; border-radius: 3px; }
+.customer-notice-render small, .customer-notice-content small { font-size: 0.85em; }
+.customer-notice-render sub, .customer-notice-render sup, .customer-notice-content sub, .customer-notice-content sup { font-size: 0.75em; }
 
-/* Badge / box helpers a shopkeeper can use via class="..." in the notice HTML. */
-.customer-notice-content .badge, .customer-notice-content .notice-badge, .customer-notice-content .chip,
-.notice-html .badge, .notice-html .notice-badge, .notice-html .chip {
+/* Badge / box helper classes usable via class="..." in the notice HTML. */
+.customer-notice-render .badge, .customer-notice-render .notice-badge, .customer-notice-render .chip,
+.customer-notice-content .badge, .customer-notice-content .notice-badge, .customer-notice-content .chip {
   display: inline-block;
   padding: 0.1rem 0.55rem;
   border-radius: 9999px;
@@ -137,16 +150,17 @@
   font-weight: 700;
   line-height: 1.5;
 }
+.customer-notice-render .box, .customer-notice-render .notice-box,
+.customer-notice-render .callout, .customer-notice-render .highlight,
 .customer-notice-content .box, .customer-notice-content .notice-box,
-.customer-notice-content .callout, .customer-notice-content .highlight,
-.notice-html .box, .notice-html .notice-box, .notice-html .callout, .notice-html .highlight {
+.customer-notice-content .callout, .customer-notice-content .highlight {
   margin: 0.5rem 0;
   padding: 0.6rem 0.75rem;
   border: 1px solid #fcd34d;
   border-radius: 10px;
   background: #fff;
 }
-.customer-notice-content .alert, .notice-html .alert {
+.customer-notice-render .alert, .customer-notice-content .alert {
   margin: 0.5rem 0;
   padding: 0.6rem 0.75rem;
   border: 1px solid #fecaca;

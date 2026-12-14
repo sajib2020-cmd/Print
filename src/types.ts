@@ -35,7 +35,14 @@ export interface PageEdit {
   enhance: boolean;
   /** Solid studio background for passport photos (CSS color). Background removal must be applied to the source. */
   background?: string;
+  /** Straightening / কঙ্কুনি angle in degrees, -25..25. Applied after the 4:5 crop. */
+  tilt?: number;
+  /** Rotate the SOURCE by 0/90/180/270 before cropping (passport orientation fix). `quad` is in rotated space. */
+  sourceRotation?: Rotation;
 }
+
+/** Max straightening angle accepted by the UI and the SQL sanitizer. */
+export const PASSPORT_TILT_LIMIT = 25;
 
 export interface OrderPage {
   role: PageRole;

@@ -53,13 +53,17 @@ async function prepare(file: File, job: JobType): Promise<Item> {
   }
   const blob = await toJpeg(source); // max 1600px wide, JPEG 0.85 -> server
   await nextFrame();
-  const { quad, detected } = job === 'passport_photo' ? await suggestPassport(source) : suggestQuad(source, job);
+  const suggestion = job === 'passport_photo'
+    ? await suggestPassport(source)          // face + head/shoulders + auto tilt
+    : suggestQuad(source, job);
   const edit: PageEdit = {
-    quad, rotation: 0,
-    enhance: job === 'id_card' || job === 'passport_photo' || detected,
-    ...(job === 'passport_photo' ? { background: PASSPORT_DEFAULT_BG } : {}),
+    quad: suggestion.quad, rotation: 0,
+    enhance: job === 'id_card' || job === 'passport_photo' || suggestion.detected,
+    ...(job === 'passport_photo'
+      ? { background: PASSPORT_DEFAULT_BG, tilt: (suggestion as { tilt?: number }).tilt ?? 0, sourceRotation: 0 }
+      : {}),
   };
-  return { key: uuid(), name: file.name, blob, source, detected, edit, approved: job !== 'id_card' };
+  return { key: uuid(), name: file.name, blob, source, detected: suggestion.detected, edit, approved: job !== 'id_card' };
 }
 
 export default function UploadPage() {
