@@ -72,20 +72,22 @@ export function PassportSheet({ img, count = 5, paper = 'A4', gap = 2, border = 
   const W = PAPER[paper].w, H = PAPER[paper].h;
   const n = Math.max(1, Math.floor(count));
   const pw = photo.w, ph = photo.h;
-  // pack as many per row as fit; prefer 5-per-row when it fits
-  const maxPerRow = Math.max(1, Math.floor((W - gap) / (pw + gap)));
-  const perRow = n >= 5 && maxPerRow >= 5 ? 5 : Math.min(n, maxPerRow);
+  // Up to 5 photos per row, LEFT-aligned (flex-start), compact spacing, never overflowing.
+  const LEFT = 1; // clean left margin (mm)
+  const perRow = Math.min(5, n); // up to 5 per row
+  // clamp spacing so `perRow` photos always fit across the width
+  const gapX = perRow > 1 ? Math.max(0, Math.min(gap, (W - LEFT - perRow * pw) / (perRow - 1))) : 0;
+  const usedW = perRow * pw + (perRow - 1) * gapX;
   const rows = Math.ceil(n / perRow);
-  const usedW = perRow * pw + (perRow - 1) * gap;
   const usedH = rows * ph + (rows - 1) * gap;
-  const offX = Math.max(0, (W - usedW) / 2);
+  const offX = LEFT; // left-aligned (not centered)
   const offY = Math.max(0, Math.min(MARGIN, (H - usedH) / 2));
   const items = Array.from({ length: n }, (_, i) => i);
   return (
     <div className="sheet" style={sheetStyle(paper)}>
       {items.map((i) => {
         const col = i % perRow, row = Math.floor(i / perRow);
-        return <Placed key={i} img={img} x={offX + col * (pw + gap)} y={offY + row * (ph + gap)} w={pw} h={ph} border={border} round={false} />;
+        return <Placed key={i} img={img} x={offX + col * (pw + gapX)} y={offY + row * (ph + gap)} w={pw} h={ph} border={border} round={false} />;
       })}
     </div>
   );

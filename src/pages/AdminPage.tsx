@@ -7,6 +7,7 @@ import { playChime, unlockAudio } from '../lib/chime';
 import PrintStudio from '../admin/PrintStudio';
 import QrPosterModal from '../admin/QrPosterModal';
 import { jobLabel } from '../admin/Sheets';
+import { sanitizeNotice } from '../lib/sanitize';
 
 const UNLOCK_KEY = 'sajib.unlocked';
 const session = {
@@ -167,6 +168,9 @@ function Dashboard({ backend, onLock, onSignOut }: { backend: Backend; onLock: (
           <button className="btn bg-white/15" onClick={() => { void unlockAudio().then((ok) => { setAudioReady(ok); if (!sound) playChime(); }); setSound(!sound); }}>
             {sound ? <Bell size={18} /> : <BellOff size={18} />} {sound ? (audioReady ? 'Sound on' : 'Click to enable sound') : 'Sound off'}
           </button>
+          {/* Feature 2: jump to the customer upload view */}
+          <a className="btn bg-white text-emerald-900" href="/upload" title="Open customer upload">Customer</a>
+          <a className="btn bg-white/15" href="/upload" target="_blank" rel="noopener noreferrer" title="Open customer upload in a new tab">Customer ↗</a>
           <button className="btn bg-white text-emerald-900" onClick={() => setShowQr(true)}><QrCode size={18} /> Counter QR</button>
           <button className="btn bg-white/15" onClick={() => setShowSettings(true)}><Settings size={18} /> Settings</button>
           <button className="btn bg-white/15" onClick={onLock}><Lock size={18} /> Lock</button>
@@ -245,11 +249,18 @@ function SettingsPanel({ backend, onClose }: { backend: Backend; onClose: () => 
           <button className="btn-ghost !px-3" onClick={onClose} aria-label="Close">✕</button>
         </div>
 
-        <label className="block text-sm font-semibold">Customer notice / বিজ্ঞপ্তি
-          <textarea className="field mt-1 min-h-24" maxLength={500} value={s.notice}
-            placeholder="জরুরি প্রিন্টের জন্য কাউন্টারে টোকেন নম্বর বলুন"
+        <label className="block text-sm font-semibold">Customer Notice / বিজ্ঞপ্তি <span className="font-normal text-slate-400">(HTML allowed)</span>
+          <textarea className="field mt-1 min-h-24 font-mono text-xs" maxLength={2000} value={s.notice}
+            placeholder="জরুরি প্রিন্টের জন্য কাউন্টারে টোকেন নম্বর বলুন — or <b>HTML</b>, <span style=&quot;color:#D32F2F&quot;>colors</span>, <ul><li>lists</li></ul>, <a href=&quot;https://...&quot;>links</a>, <br>"
             onChange={(e) => setS({ ...s, notice: e.target.value })} />
         </label>
+        {/* live preview (sanitised) */}
+        {s.notice.trim() && (
+          <div className="rounded-xl border border-slate-200 bg-amber-50 p-3">
+            <p className="mb-1 text-xs font-semibold uppercase text-slate-500">Live preview</p>
+            <div className="notice-html text-sm font-semibold text-amber-900" dangerouslySetInnerHTML={{ __html: sanitizeNotice(s.notice) }} />
+          </div>
+        )}
         <label className="flex items-center justify-between gap-2 text-sm font-semibold">Show notice under customer header / দেখান
           <input type="checkbox" className="h-6 w-6 accent-emerald-700" checked={s.noticeActive}
             onChange={(e) => setS({ ...s, noticeActive: e.target.checked })} />

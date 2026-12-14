@@ -11,7 +11,10 @@ import { rotatePixels } from '../lib/imaging/warp';
 import { removeBackgroundToCanvas } from '../lib/imaging/bgremove';
 import { PASSPORT_DEFAULT_BG } from '../lib/imaging/canvas';
 import CornerEditor from '../components/CornerEditor';
+import PassportCropper from '../components/PassportCropper';
+import PdfCrop from '../components/PdfCrop';
 import { PAPER, IdSheet, PhotoSheet, PassportSheet, jobLabel, type Rendered } from './Sheets';
+import { downloadAllAndDelete, downloadOrder, downloadPage } from '../lib/download';
 
 interface Props {
   order: Order;
@@ -29,6 +32,9 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
   const [pages, setPages] = useState<OrderPage[]>(order.pages);
   const [sources, setSources] = useState<Record<string, HTMLCanvasElement>>({});
   const [pdfs, setPdfs] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [pdfCrop, setPdfCrop] = useState<{ url: string; name: string } | null>(null);
+  const [pdfCropPrint, setPdfCropPrint] = useState('');
   const [adj, setAdj] = useState<Adjustments>({ ...NEUTRAL, grayscale: order.colorMode === 'bw' });
   const [swapped, setSwapped] = useState(false);
   const [cutBorder, setCutBorder] = useState(true);
@@ -198,11 +204,41 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
   };
 
   const done = async () => {
-    if (!window.confirm(`Delete token #${order.token} and its files permanently?\nPrint first if you have not already.`)) return;
+    if (!window.confirm(`Delete token #${order.token} and its files permanently?\nPrint first if you have not already.\n\nTip: use "Save to PC / Download" first to archive files locally.`)) return;
     setDeleting(true);
     setError('');
     try { await backend.deleteOrder(order); onDone(); }
     catch (e) { console.error(e); setError('Delete failed, files may still exist. Please try again.'); setDeleting(false); }
+  };
+
+  const saveToPc = async () => {
+    setSaving(true); setError('');
+    try { await downloadOrder(backend, order); }
+    catch (e) { console.error(e); setError('Download failed. Check your connection.'); }
+    finally { setSaving(false); }
+  };
+
+  const saveOne = async (index: number) => {
+    try { await downloadPage(backend, order, order.pages[index], index); }
+    catch { setError('Download failed.'); }
+  };
+
+  /** Download everything to the local PC first, then delete from the server. */
+  const downloadAllAndDeleteNow = async () => {
+    if (!window.confirm(`Save all files to your PC, then DELETE token #${order.token} and its files from the server?`)) return;
+    setSaving(true); setError('');
+    try { await downloadAllAndDelete(backend, order); onDone(); }
+    catch (e) { console.error(e); setError('Download-or-delete failed. Order kept on server; try again.'); setSaving(false); }
+  };
+
+  const printCroppedPdf = (dataUrl: string) => {
+    setPdfCropPrint(dataUrl);
+    setPdfCrop(null);
+    document.body.classList.add('printing-pdf');
+    const cleanup = () => { document.body.classList.remove('printing-pdf'); setPdfCropPrint(''); window.removeEventListener('afterprint', cleanup); };
+    window.addEventListener('afterprint', cleanup);
+    // let React paint, then print just the cropped image
+    setTimeout(() => window.print(), 150);
   };
 
   const slider = (label: string, key: 'brightness' | 'contrast' | 'sharpness' | 'saturation', min: number) => (
@@ -229,12 +265,15 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
       <div ref={frame} className="min-w-0 space-y-4">
         {Object.keys(pdfs).length > 0 && (
           <div className="card space-y-2">
-            <p className="text-sm text-slate-600">PDF files print from the browser's PDF viewer (open, then Ctrl+P).</p>
+            <p className="text-sm text-slate-600">PDF preview + crop + print, or print full PDF from the browser's viewer.</p>
             {pages.filter((p) => !p.edit).map((p) => (
-              <a key={p.path} className="btn-ghost w-full justify-between" href={pdfs[p.path]} target="_blank" rel="noopener">
-                <span className="flex min-w-0 items-center gap-2"><FileText size={18} /><span className="truncate">{p.name}</span></span>
-                <ExternalLink size={16} />
-              </a>
+              <div key={p.path} className="space-y-2">
+                <a className="btn-ghost w-full justify-between" href={pdfs[p.path]} target="_blank" rel="noopener">
+                  <span className="flex min-w-0 items-center gap-2"><FileText size={18} /><span className="truncate">{p.name}</span></span>
+                  <ExternalLink size={16} />
+                </a>
+                <button className="btn-primary w-full text-sm" onClick={() => setPdfCrop({ url: pdfs[p.path], name: p.name })}>Preview / Crop / Print PDF</button>
+              </div>
             ))}
           </div>
         )}
@@ -357,6 +396,25 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
           </>
         )}
 
+        {/* 1. Save to local PC before server cleanup (Feature 1) */}
+        <div className="card space-y-2">
+          <p className="text-sm font-semibold">Save to PC / ডাউনলোড</p>
+          <button className="btn-primary w-full" disabled={saving} onClick={saveToPc}>
+            {saving ? <LoaderCircle className="animate-spin" size={16} /> : null} Save to PC / Download
+          </button>
+          {order.pages.length > 0 && (
+            <div className="space-y-1">
+              {order.pages.map((p, i) => (
+                <button key={p.path} className="btn-ghost w-full justify-between text-xs" onClick={() => saveOne(i)}>
+                  <span className="flex min-w-0 items-center gap-1"><FileText size={13} /><span className="truncate">{p.name}</span></span>
+                  <span>{p.role === 'front' ? 'Front' : p.role === 'back' ? 'Back' : 'Doc'}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <button className="btn-ghost w-full text-sm" disabled={saving} onClick={downloadAllAndDeleteNow}>Download All &amp; Delete</button>
+        </div>
+
         <button className="btn-danger w-full" disabled={deleting} onClick={done}>
           {deleting ? <LoaderCircle className="animate-spin" size={18} /> : <CircleCheck size={18} />} Mark Done &amp; Delete Files
         </button>
@@ -364,10 +422,29 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
 
       {printEnabled && createPortal(<div ref={printRoot} className="print-root">{printSheets}</div>, document.body)}
 
+      {/* separate root so printing a cropped PDF prints ONLY it */}
+      {createPortal(
+        <div className="print-root pdf-print-root" style={{ display: pdfCropPrint ? undefined : 'none' }}>
+          {pdfCropPrint && (
+            <div className="sheet" style={{ width: `${paperMm.w}mm`, height: `${paperMm.h}mm`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <img src={pdfCropPrint} alt="" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+            </div>
+          )}
+        </div>, document.body)}
+
+      {/* Passport locked 4:5 cropper (Feature 3) */}
       {editingPage?.edit && sources[editingPage.path] && (
-        <CornerEditor source={sources[editingPage.path]} edit={editingPage.edit} kind={order.jobType} title={`Re-crop #${String(order.token).padStart(3, '0')} ${editingPage.role}`}
-          onCancel={() => setEditing(null)} onSave={(e) => saveEdit(editingPage.path, e)} />
+        order.jobType === 'passport_photo'
+          ? <PassportCropper source={sources[editingPage.path]} edit={editingPage.edit} title="Passport crop (locked 4:5)"
+              onCancel={() => setEditing(null)} onSave={(e) => saveEdit(editingPage.path, e)} />
+          : <CornerEditor source={sources[editingPage.path]} edit={editingPage.edit} kind={order.jobType} title={`Re-crop #${String(order.token).padStart(3, '0')} ${editingPage.role}`}
+              onCancel={() => setEditing(null)} onSave={(e) => saveEdit(editingPage.path, e)} />
       )}
+
+      {pdfCrop && <PdfCrop url={pdfCrop.url} name={pdfCrop.name} onClose={() => setPdfCrop(null)} onPrintCrop={printCroppedPdf} />}
+
+      {/* clear a printed crop afterwards */}
+      {pdfCropPrint && !pdfCrop && <button className="btn-ghost" onClick={() => setPdfCropPrint('')} style={{ display: 'none' }}>clear</button>}
     </div>
   );
 }

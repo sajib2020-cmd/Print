@@ -5,12 +5,14 @@ import { DEFAULT_SHOP_SETTINGS, formatToken, PAPER_SIZES, PASSPORT_BACKGROUNDS, 
 import { loadImage, nextFrame, suggestQuad, toJpeg, toPng } from '../lib/imaging/canvas';
 import { suggestPassport } from '../lib/imaging/face';
 import { removeBackgroundToCanvas } from '../lib/imaging/bgremove';
+import { hasNotice, sanitizeNotice } from '../lib/sanitize';
 import { PASSPORT_DEFAULT_BG } from '../lib/imaging/canvas';
 import { getBackend } from '../lib/backend';
 import { dhakaDay, uuid } from '../lib/id';
 import UploadSlot from '../components/UploadSlot';
 import PagePreview from '../components/PagePreview';
 import CornerEditor from '../components/CornerEditor';
+import PassportCropper from '../components/PassportCropper';
 
 interface Item {
   key: string;
@@ -196,8 +198,12 @@ export default function UploadPage() {
     </header>
   );
 
-  const notice = settings.noticeActive && settings.notice.trim() ? (
-    <p className="mx-4 mt-3 rounded-xl bg-amber-100 px-3 py-2 text-center text-sm font-semibold text-amber-900">{settings.notice}</p>
+  const notice = settings.noticeActive && hasNotice(settings.notice) ? (
+    <div
+      className="notice-html mx-4 mt-3 rounded-xl bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-900"
+      // safe sanitized HTML (DOMPurify allow-list); rendered on mobile + PC
+      dangerouslySetInnerHTML={{ __html: sanitizeNotice(settings.notice) }}
+    />
   ) : null;
 
   if (token !== null) {
@@ -399,9 +405,13 @@ export default function UploadPage() {
       </footer>
 
       {current?.source && current.edit && (
-        <CornerEditor source={current.source} edit={current.edit} kind={job} title="কোণা ঠিক করুন / Adjust Corners"
-          onCancel={() => setEditing(null)}
-          onSave={(edit) => { patch(current.key, { edit, detected: true, approved: job !== 'id_card' }); setEditing(null); }} />
+        job === 'passport_photo'
+          ? <PassportCropper source={current.source} edit={current.edit} title="Passport crop (locked 4:5)"
+              onCancel={() => setEditing(null)}
+              onSave={(edit) => { patch(current.key, { edit, detected: true, approved: true }); setEditing(null); }} />
+          : <CornerEditor source={current.source} edit={current.edit} kind={job} title="কোণা ঠিক করুন / Adjust Corners"
+              onCancel={() => setEditing(null)}
+              onSave={(edit) => { patch(current.key, { edit, detected: true, approved: job !== 'id_card' }); setEditing(null); }} />
       )}
     </div>
   );

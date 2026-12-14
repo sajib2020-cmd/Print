@@ -246,7 +246,7 @@ export function createSupabaseBackend(): Backend {
 
     async saveShopSettings(settings) {
       const { error } = await sb.from('shop_settings').update({
-        notice: settings.notice.slice(0, 500),
+        notice: settings.notice.slice(0, 2000),
         notice_active: settings.noticeActive,
         daily_token_reset: settings.dailyTokenReset,
       }).eq('id', true);

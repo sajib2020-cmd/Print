@@ -51,4 +51,12 @@
     print-color-adjust: exact;
   }
   .print-root .sheet:last-child { break-after: auto; }
+.print-root .sheet img { max-width: none !important; }
+@media print { body.printing-pdf .print-root:not(.pdf-print-root) { display: none !important; } }
 }
+
+/* notice */
+.notice-html ul, .notice-html ol { margin: .2rem 0 .2rem 1.2rem; padding: 0; }
+.notice-html li { list-style: disc; }
+.notice-html a { color: #1d4ed8; text-decoration: underline; }
+.notice-html p { margin: .2rem 0; }
