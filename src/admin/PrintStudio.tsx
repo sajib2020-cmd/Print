@@ -39,7 +39,7 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
   const [swapped, setSwapped] = useState(false);
   const [cutBorder, setCutBorder] = useState(true);
   const [autoRotate, setAutoRotate] = useState(true);
-  const [gap, setGap] = useState(order.jobType === 'passport_photo' ? 2 : 12);
+  const [gap, setGap] = useState(order.jobType === 'passport_photo' ? 1 : 12);
   const [withCopies, setWithCopies] = useState(true);
   const [outputs, setOutputs] = useState<Record<string, Output>>({});
   const [rendering, setRendering] = useState(true);
@@ -136,10 +136,15 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
     setTimeout(() => old.forEach((u) => { URL.revokeObjectURL(u); urls.current.delete(u); }), 1500);
   }, [outputs]);
 
+  // Keep the on-screen preview inside whatever width the PC screen gives us.
+  // The real 210×297mm (or A5/Legal) canvas is never altered; only scale changes.
   useEffect(() => {
     const el = frame.current;
     if (!el) return;
-    const fit = () => setScale(Math.min(1, el.clientWidth / (paperMm.w * MM)));
+    const fit = () => {
+      const physicalPx = paperMm.w * MM;
+      setScale(Math.min(1, Math.max(0.25, (el.clientWidth - 8) / physicalPx)));
+    };
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
@@ -280,12 +285,26 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
         {imagePages.length > 0 && sheets.length === 0 && !error && (
           <p className="card flex items-center justify-center gap-2 py-16"><LoaderCircle className="animate-spin" /> Preparing sheet…</p>
         )}
-        {sheets.map((s, i) => (
-          <div key={i} data-testid="a4-preview" className="mx-auto overflow-hidden shadow-xl ring-1 ring-slate-300"
-            style={{ width: paperMm.w * MM * scale, height: paperMm.h * MM * scale }}>
-            <div style={{ transform: `scale(${scale})`, transformOrigin: 'top left', width: `${paperMm.w}mm` }}>{s}</div>
-          </div>
-        ))}
+        {/* Fluid, responsive shell. The inner sheet stays exactly 210mm × 297mm
+            and is only CSS-scaled for the screen; @media print uses the raw
+            .print-root sheets, so the printed page keeps true physical size. */}
+        <div className="sheet-preview-stack">
+          {sheets.map((s, i) => (
+            <div
+              key={i}
+              data-testid="a4-preview"
+              className="sheet-preview"
+              style={{ width: paperMm.w * MM * scale, maxWidth: '100%', aspectRatio: `${paperMm.w} / ${paperMm.h}` }}
+            >
+              <div
+                className="sheet-preview-content"
+                style={{ transform: `scale(${scale})`, transformOrigin: 'top left', width: `${paperMm.w}mm`, height: `${paperMm.h}mm` }}
+              >
+                {s}
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
 
       <aside className="order-first space-y-3 xl:sticky xl:top-4 xl:order-none">
@@ -363,7 +382,7 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
                   {check('Cut border', cutBorder, setCutBorder)}
                   <label className="block text-sm font-semibold">
                     <span className="flex justify-between"><span>Space between photos</span><span className="text-slate-500">{gap} mm</span></span>
-                    <input type="range" className="w-full" min={0} max={10} value={gap} onChange={(e) => setGap(Number(e.target.value))} />
+                    <input type="range" className="w-full" min={0} max={4} step={0.5} value={gap} onChange={(e) => setGap(Number(e.target.value))} />
                   </label>
                 </>
               ) : (

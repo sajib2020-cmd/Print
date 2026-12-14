@@ -7,7 +7,7 @@ import { playChime, unlockAudio } from '../lib/chime';
 import PrintStudio from '../admin/PrintStudio';
 import QrPosterModal from '../admin/QrPosterModal';
 import { jobLabel } from '../admin/Sheets';
-import { sanitizeNotice } from '../lib/sanitize';
+import CustomerNotice from '../components/CustomerNotice';
 
 const UNLOCK_KEY = 'sajib.unlocked';
 const session = {
@@ -254,11 +254,11 @@ function SettingsPanel({ backend, onClose }: { backend: Backend; onClose: () => 
             placeholder="জরুরি প্রিন্টের জন্য কাউন্টারে টোকেন নম্বর বলুন — or <b>HTML</b>, <span style=&quot;color:#D32F2F&quot;>colors</span>, <ul><li>lists</li></ul>, <a href=&quot;https://...&quot;>links</a>, <br>"
             onChange={(e) => setS({ ...s, notice: e.target.value })} />
         </label>
-        {/* live preview (sanitised) */}
+        {/* Live preview — EXACT same renderer/wrapper/CSS as /upload */}
         {s.notice.trim() && (
-          <div className="rounded-xl border border-slate-200 bg-amber-50 p-3">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
             <p className="mb-1 text-xs font-semibold uppercase text-slate-500">Live preview</p>
-            <div className="notice-html text-sm font-semibold text-amber-900" dangerouslySetInnerHTML={{ __html: sanitizeNotice(s.notice) }} />
+            <CustomerNotice html={s.notice} />
           </div>
         )}
         <label className="flex items-center justify-between gap-2 text-sm font-semibold">Show notice under customer header / দেখান

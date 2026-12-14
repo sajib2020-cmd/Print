@@ -5,11 +5,11 @@ import { DEFAULT_SHOP_SETTINGS, formatToken, PAPER_SIZES, PASSPORT_BACKGROUNDS, 
 import { loadImage, nextFrame, suggestQuad, toJpeg, toPng } from '../lib/imaging/canvas';
 import { suggestPassport } from '../lib/imaging/face';
 import { removeBackgroundToCanvas } from '../lib/imaging/bgremove';
-import { hasNotice, sanitizeNotice } from '../lib/sanitize';
 import { PASSPORT_DEFAULT_BG } from '../lib/imaging/canvas';
 import { getBackend } from '../lib/backend';
 import { dhakaDay, uuid } from '../lib/id';
 import UploadSlot from '../components/UploadSlot';
+import CustomerNotice from '../components/CustomerNotice';
 import PagePreview from '../components/PagePreview';
 import CornerEditor from '../components/CornerEditor';
 import PassportCropper from '../components/PassportCropper';
@@ -198,13 +198,10 @@ export default function UploadPage() {
     </header>
   );
 
-  const notice = settings.noticeActive && hasNotice(settings.notice) ? (
-    <div
-      className="notice-html mx-4 mt-3 rounded-xl bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-900"
-      // safe sanitized HTML (DOMPurify allow-list); rendered on mobile + PC
-      dangerouslySetInnerHTML={{ __html: sanitizeNotice(settings.notice) }}
-    />
-  ) : null;
+  // Same shared renderer as the /admin Settings preview — identical wrapper + CSS.
+  const notice = settings.noticeActive
+    ? <CustomerNotice html={settings.notice} className="mx-4 mt-3" />
+    : null;
 
   if (token !== null) {
     return (

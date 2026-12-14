@@ -64,30 +64,44 @@ export function PhotoSheet({ img, options, paper = 'A4' }: { img: Rendered & { r
 }
 
 /**
- * Passport-photo A4 grid: `count` copies in clean horizontal rows, thin cut borders/gaps.
- * 5 photos fit cleanly in one row across the sheet width. Presets 4/5/8/10/15/20+.
+ * Passport-photo A4 grid: `count` copies in clean horizontal rows, thin cut
+ * borders/gaps. Never more than 5 photos per row.
+ *
+ * Refined margins (all subtle, printer-safe):
+ *   SIDE = 3mm (was 1mm)  -> balanced left/right borders, away from edge clipping
+ *   TOP  = 4mm (was 8mm)  -> grid starts higher with minimal top breathing room
+ *   gap  = 1mm (was 2mm)  -> smaller spacing between photos
+ * For 5 × 40mm photos: 3 + 200 + (4 × 1) + 3 = 207mm, safely inside 210mm.
  */
-export function PassportSheet({ img, count = 5, paper = 'A4', gap = 2, border = true, photo = PASSPORT }:
+export function PassportSheet({ img, count = 5, paper = 'A4', gap = 1, border = true, photo = PASSPORT }:
   { img: Rendered; count?: number; paper?: PaperSize; gap?: number; border?: boolean; photo?: { w: number; h: number } }) {
   const W = PAPER[paper].w, H = PAPER[paper].h;
   const n = Math.max(1, Math.floor(count));
   const pw = photo.w, ph = photo.h;
-  // Up to 5 photos per row, LEFT-aligned (flex-start), compact spacing, never overflowing.
-  const LEFT = 1; // clean left margin (mm)
-  const perRow = Math.min(5, n); // up to 5 per row
-  // clamp spacing so `perRow` photos always fit across the width
-  const gapX = perRow > 1 ? Math.max(0, Math.min(gap, (W - LEFT - perRow * pw) / (perRow - 1))) : 0;
-  const usedW = perRow * pw + (perRow - 1) * gapX;
+
+  const SIDE = 3; // symmetric left/right safe margin (mm)
+  const TOP = 4;  // minimal top margin (mm)
+  const perRow = Math.min(5, n); // up to 5 photos per row
+
+  // Clamp spacing so a full row always fits between the side margins.
+  const maxCellGap = perRow > 1 ? (W - 2 * SIDE - perRow * pw) / (perRow - 1) : gap;
+  const cellGap = Math.max(0, Math.min(gap, maxCellGap));
+
+  const usedW = perRow * pw + (perRow - 1) * cellGap;
   const rows = Math.ceil(n / perRow);
-  const usedH = rows * ph + (rows - 1) * gap;
-  const offX = LEFT; // left-aligned (not centered)
-  const offY = Math.max(0, Math.min(MARGIN, (H - usedH) / 2));
-  const items = Array.from({ length: n }, (_, i) => i);
+  const usedH = rows * ph + (rows - 1) * cellGap;
+
+  // Centred horizontally for balanced borders; pulled up for a clean top edge.
+  const offX = Math.max(SIDE, (W - usedW) / 2);
+  const offY = Math.max(0, Math.min(TOP, (H - usedH) / 2));
+
   return (
     <div className="sheet" style={sheetStyle(paper)}>
-      {items.map((i) => {
+      {Array.from({ length: n }, (_, i) => {
         const col = i % perRow, row = Math.floor(i / perRow);
-        return <Placed key={i} img={img} x={offX + col * (pw + gapX)} y={offY + row * (ph + gap)} w={pw} h={ph} border={border} round={false} />;
+        return <Placed key={i} img={img}
+          x={offX + col * (pw + cellGap)} y={offY + row * (ph + cellGap)}
+          w={pw} h={ph} border={border} round={false} />;
       })}
     </div>
   );
