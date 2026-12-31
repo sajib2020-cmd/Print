@@ -155,8 +155,8 @@ function Dashboard({ backend, onLock, onSignOut }: { backend: Backend; onLock: (
   const gone = selected && !orders.some((o) => o.id === selected.id);
 
   return (
-    <div className="min-h-screen">
-      <header className="flex flex-wrap items-center justify-between gap-3 bg-emerald-800 px-4 py-3 text-white">
+    <div className="flex h-screen flex-col overflow-hidden">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 bg-emerald-800 px-4 py-3 text-white">
         <div>
           <h1 className="text-lg font-bold">{SHOP.nameBn}</h1>
           <p className="text-xs opacity-85">
@@ -178,8 +178,8 @@ function Dashboard({ backend, onLock, onSignOut }: { backend: Backend; onLock: (
         </div>
       </header>
 
-      <div className="grid items-start gap-4 p-4 md:grid-cols-[19rem_1fr]">
-        <nav aria-label="Queue" className="space-y-2">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+        <nav aria-label="Queue" className="w-full shrink-0 space-y-2 overflow-y-auto border-b border-slate-200 bg-slate-50 p-3 md:w-[19rem] md:border-b-0 md:border-r">
           <h2 className="font-bold">Queue ({orders.length})</h2>
           {orders.length === 0 && <p className="card text-center text-slate-500"><Inbox className="mx-auto mb-2" />Waiting for customers…</p>}
           {orders.map((o) => (
@@ -204,7 +204,7 @@ function Dashboard({ backend, onLock, onSignOut }: { backend: Backend; onLock: (
           ))}
         </nav>
 
-        <main className="min-w-0">
+        <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
           {selected && !gone
             ? <PrintStudio key={selected.id} order={selected} backend={backend} printEnabled={!showQr}
                 onChanged={() => void refresh()} onDone={() => { setSelected(null); void refresh(); }} />

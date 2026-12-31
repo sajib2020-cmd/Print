@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, LoaderCircle, RotateCcw, RotateCw, Sparkles, X } from 'lucide-react';
 import type { PageEdit, Quad, Rotation } from '../types';
-import { PASSPORT_BACKGROUNDS, PASSPORT_TILT_LIMIT } from '../types';
+import { PASSPORT_BACKGROUNDS, PASSPORT_TILT_LIMIT, PASSPORT_TRANSPARENT_BG } from '../types';
 import Modal from './Modal';
 import { PASSPORT_DEFAULT_BG, pixelsToCanvas, renderPage, rotateCanvas } from '../lib/imaging/canvas';
 import { suggestPassport } from '../lib/imaging/face';
@@ -78,7 +78,10 @@ export default function PassportCropper({ source, edit, title = 'Passport crop',
         if (cancelled) return;
         c.width = 200; c.height = 250;
         const ctx = c.getContext('2d')!;
-        ctx.fillStyle = background; ctx.fillRect(0, 0, 200, 250);
+        ctx.clearRect(0, 0, 200, 250);
+        if (background !== PASSPORT_TRANSPARENT_BG) {
+          ctx.fillStyle = background; ctx.fillRect(0, 0, 200, 250);
+        }
         ctx.drawImage(out, 0, 0, 200, 250);
       } catch {
         // keep the last good preview
@@ -138,7 +141,7 @@ export default function PassportCropper({ source, edit, title = 'Passport crop',
           Locked 4:5 (40×50mm). Auto face-crop + কঙ্কুনি straightening; up/down for headroom, zoom for size. Shape never distorts.
         </p>
 
-        <div className="relative mx-auto w-fit">
+        <div className={`relative mx-auto w-fit ${background === PASSPORT_TRANSPARENT_BG ? 'bg-checker' : ''}`}>
           <canvas ref={canvasRef} className="rounded-lg ring-1 ring-slate-300" style={{ width: 200, height: 250 }} />
           {busy && <div className="absolute inset-0 flex items-center justify-center rounded-lg bg-white/60"><LoaderCircle className="animate-spin" /></div>}
         </div>
@@ -167,14 +170,17 @@ export default function PassportCropper({ source, edit, title = 'Passport crop',
             onChange={(e) => setZoom(Number(e.target.value) / 100)} />
         </label>
 
-        <p className="text-xs font-semibold text-slate-500">Background / পটভূমি</p>
-        <div className="grid grid-cols-5 gap-2">
+        <p className="text-xs font-semibold text-slate-500">Background / পটভূমি (Transparent = PNG)</p>
+        <div className="grid grid-cols-6 gap-2">
           {PASSPORT_BACKGROUNDS.map((b) => (
             <button key={b.id} title={b.name} aria-label={b.name} onClick={() => setBackground(b.color)}
-              className="h-9 rounded-lg border-2 border-slate-300" style={{ background: b.color }} />
+              className={`h-9 rounded-lg border-2 ${background === b.color ? 'border-emerald-700' : 'border-slate-300'} ${b.color === PASSPORT_TRANSPARENT_BG ? 'bg-checker' : ''}`}
+              style={b.color === PASSPORT_TRANSPARENT_BG ? undefined : { background: b.color }} />
           ))}
           <label className="h-9 cursor-pointer overflow-hidden rounded-lg border-2 border-slate-300" title="Custom color">
-            <input type="color" className="h-full w-full cursor-pointer" value={background} onChange={(e) => setBackground(e.target.value)} />
+            <input type="color" className="h-full w-full cursor-pointer"
+              value={/^#[0-9a-f]{6}$/i.test(background) ? background : '#FFFFFF'}
+              onChange={(e) => setBackground(e.target.value)} />
           </label>
         </div>
 

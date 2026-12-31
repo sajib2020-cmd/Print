@@ -64,45 +64,52 @@ export function PhotoSheet({ img, options, paper = 'A4' }: { img: Rendered & { r
 }
 
 /**
- * Passport-photo A4 grid: `count` copies in clean horizontal rows, max 5 per row.
+ * Passport-photo A4 grid — STRICT left-aligned rows, up to 5 per row.
+ * Uses a real flex container (`justify-content: flex-start; align-items: flex-start;
+ * flex-wrap: wrap`) so 1, 2, 3, 4 or 5 photos always start from the left edge
+ * and extra photos wrap into the next left-aligned row.
  *
- *   TOP  = 0mm            -> the sheet itself carries `margin-top: 0.25mm`
- *                            (see `.passport-sheet` in index.css + @page margin: 0),
- *                            so the first row starts exactly 0.25mm from the paper top.
- *   SIDE = 3mm            -> balanced left/right borders, safe from clipping.
- *   gap  = 1mm            -> compact spacing, clamped to fit 5 × 40mm in 210mm.
- * For a full row: 3 + 200 + (4 × 1) + 3 = 207mm, safely inside 210mm.
+ *   SIDE      = 3mm        -> left/right safe borders (safe from clipping).
+ *   topMargin = 0.25..2mm  -> live slider value applied as padding-top INSIDE
+ *                             the sheet (box-sizing: border-box), so the page
+ *                             stays exactly 210 × 297mm with @page margin: 0.
+ *   gap       = 1mm        -> compact spacing, clamped to fit 5 × 40mm in 210mm.
  */
-export function PassportSheet({ img, count = 5, paper = 'A4', gap = 1, border = true, photo = PASSPORT }:
-  { img: Rendered; count?: number; paper?: PaperSize; gap?: number; border?: boolean; photo?: { w: number; h: number } }) {
-  const W = PAPER[paper].w, H = PAPER[paper].h;
+export function PassportSheet({
+  img, count = 5, paper = 'A4', gap = 1, border = true,
+  topMargin = 0.25, photo = PASSPORT,
+}: {
+  img: Rendered; count?: number; paper?: PaperSize; gap?: number;
+  border?: boolean; topMargin?: number; photo?: { w: number; h: number };
+}) {
+  const W = PAPER[paper].w;
   const n = Math.max(1, Math.floor(count));
   const pw = photo.w, ph = photo.h;
 
-  const SIDE = 3; // symmetric left/right safe margin (mm)
-  const TOP = 0;  // top offset is the sheet's 0.25mm margin, not internal padding
-  const perRow = Math.min(5, n); // up to 5 photos per row
-
-  // Clamp spacing so a full row always fits between the side margins.
-  const maxCellGap = perRow > 1 ? (W - 2 * SIDE - perRow * pw) / (perRow - 1) : gap;
+  const SIDE = 3;
+  const PER_ROW = 5; // fixed 5-column grid -> left-aligned packing for any count
+  const top = Math.max(0.25, Math.min(2, topMargin));
+  const maxCellGap = (W - 2 * SIDE - PER_ROW * pw) / (PER_ROW - 1); // 1mm for A4
   const cellGap = Math.max(0, Math.min(gap, maxCellGap));
 
-  const usedW = perRow * pw + (perRow - 1) * cellGap;
-  const rows = Math.ceil(n / perRow);
-  const usedH = rows * ph + (rows - 1) * cellGap;
-
-  // Centred horizontally; starts at the top of the sheet (which is 0.25mm down).
-  const offX = Math.max(SIDE, (W - usedW) / 2);
-  const offY = Math.max(0, Math.min(TOP, (H - usedH) / 2));
-
   return (
-    <div className="sheet passport-sheet" style={{ ...sheetStyle(paper), marginTop: '0.25mm' }}>
-      {Array.from({ length: n }, (_, i) => {
-        const col = i % perRow, row = Math.floor(i / perRow);
-        return <Placed key={i} img={img}
-          x={offX + col * (pw + cellGap)} y={offY + row * (ph + cellGap)}
-          w={pw} h={ph} border={border} round={false} />;
-      })}
+    <div
+      className="sheet passport-sheet"
+      style={{
+        ...sheetStyle(paper),
+        paddingTop: `${top}mm`,
+        paddingLeft: `${SIDE}mm`,
+        paddingRight: `${SIDE}mm`,
+      }}
+    >
+      <div className="passport-grid" style={{ columnGap: `${cellGap}mm`, rowGap: `${cellGap}mm` }}>
+        {Array.from({ length: n }, (_, i) => (
+          <div key={i} className="passport-cell" style={{ width: `${pw}mm`, height: `${ph}mm` }}>
+            <img src={img.url} alt="" />
+            {border && <div className="cut-border" style={{ inset: 0, borderRadius: 0, boxSizing: 'border-box' }} />}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

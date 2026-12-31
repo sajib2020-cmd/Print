@@ -1,6 +1,6 @@
 /** Browser-only helpers that connect the pure pixel maths to <canvas>. */
 import { LIMITS } from '../../config';
-import type { PageEdit, Quad, Rotation } from '../../types';
+import { PASSPORT_TRANSPARENT_BG, type PageEdit, type Quad, type Rotation } from '../../types';
 import { detectDocument, type DetectKind } from './detect';
 import { fullQuad, insetQuad } from './geometry';
 import { autoEnhance } from './enhance';
@@ -110,6 +110,18 @@ export function suggestPassportQuad(c: { width: number; height: number }): Quad 
 /** Default studio background for passport photos (Bangladesh passport blue). */
 export const PASSPORT_DEFAULT_BG = '#2B7DE9';
 
+/** True when a canvas carries real transparency (alpha < 250 on at least 0.5% of pixels). */
+export function hasAlpha(c: HTMLCanvasElement, minFraction = 0.005): boolean {
+  try {
+    const { data } = readPixels(c);
+    let clear = 0;
+    for (let i = 3; i < data.length; i += 16) if (data[i] < 250) clear++;
+    return clear > (data.length / 16) * minFraction;
+  } catch {
+    return false;
+  }
+}
+
 /** Rotate a source canvas in 90° steps; the returned canvas is the new source space for `quad`. */
 export function rotateCanvas(source: HTMLCanvasElement, r: Rotation): HTMLCanvasElement {
   if (!r) return source;
@@ -132,7 +144,11 @@ export function renderPage(source: HTMLCanvasElement, edit: PageEdit, kind: Dete
   if (edit.tilt) out = rotateByAngle(out, edit.tilt);
   if (edit.enhance) out = autoEnhance(out, kind);
   out = rotatePixels(out, edit.rotation ?? 0);
-  // always emit opaque output: passport on chosen studio color, everything else on white
+  // Transparent PNG passport: keep the alpha channel (never fill white).
+  if (kind === 'passport_photo' && (edit.background === PASSPORT_TRANSPARENT_BG || !edit.background)) {
+    return out;
+  }
+  // Everything else gets an opaque background: chosen studio color or white.
   out = flatten(out, kind === 'passport_photo' ? (edit.background ?? PASSPORT_DEFAULT_BG) : '#FFFFFF');
   return out;
 }

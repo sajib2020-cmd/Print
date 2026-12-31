@@ -2,9 +2,9 @@ import { cloneElement, useCallback, useEffect, useMemo, useRef, useState, type R
 import { createPortal } from 'react-dom';
 import { ArrowLeftRight, CircleCheck, Crop, ExternalLink, FileText, LoaderCircle, Printer, RotateCcw, RotateCw } from 'lucide-react';
 import type { Order, OrderPage, PageEdit, PaperSize, Rotation } from '../types';
-import { PAPER_SIZES, PASSPORT_BACKGROUNDS, PASSPORT_TILT_LIMIT } from '../types';
+import { PAPER_SIZES, PASSPORT_BACKGROUNDS, PASSPORT_TILT_LIMIT, PASSPORT_TRANSPARENT_BG } from '../types';
 import type { Backend } from '../lib/backend';
-import { loadImage, nextFrame, pixelsToCanvas, renderPage, toJpeg } from '../lib/imaging/canvas';
+import { loadImage, nextFrame, pixelsToCanvas, renderPage, toJpeg, toPng } from '../lib/imaging/canvas';
 import { adjust, NEUTRAL, type Adjustments } from '../lib/imaging/enhance';
 import type { Pixels } from '../lib/imaging/pixels';
 import { rotatePixels } from '../lib/imaging/warp';
@@ -50,6 +50,9 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
   const [scale, setScale] = useState(0.6);
   const [paper, setPaper] = useState<PaperSize>(order.paperSize ?? 'A4');
   const [passportCount, setPassportCount] = useState(order.copies > 1 ? order.copies : 5);
+  const [passportTop, setPassportTop] = useState(0.25); // mm, live 0.25..2 slider
+  const [bgStatus, setBgStatus] = useState('');
+  const bgAbort = useRef<AbortController | null>(null);
   const frame = useRef<HTMLDivElement>(null);
   const printRoot = useRef<HTMLDivElement>(null);
   const cache = useRef(new Map<string, { key: string; pixels: Pixels }>());
@@ -85,7 +88,10 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
     return () => { alive = false; made.forEach(URL.revokeObjectURL); };
   }, [order.id, backend]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => () => { urls.current.forEach(URL.revokeObjectURL); }, []);
+  useEffect(() => () => {
+    bgAbort.current?.abort();
+    urls.current.forEach(URL.revokeObjectURL);
+  }, []);
 
   const imagePages = useMemo(() => pages.filter((p) => p.edit), [pages]);
   const loaded = imagePages.every((p) => sources[p.path]);
@@ -109,7 +115,8 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
             cache.current.set(p.path, base);
           }
           const done = adjust(base.pixels, adj);
-          const url = URL.createObjectURL(await toJpeg(pixelsToCanvas(done), 0.95));
+          const keepAlpha = order.jobType === 'passport_photo' && p.edit?.background === PASSPORT_TRANSPARENT_BG;
+          const url = URL.createObjectURL(keepAlpha ? await toPng(pixelsToCanvas(done)) : await toJpeg(pixelsToCanvas(done), 0.95));
           urls.current.add(url);
           next[p.path] = { url, width: done.width, height: done.height };
           if (order.jobType === 'document' && done.width > done.height) {
@@ -162,7 +169,7 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
       sheets.push(<IdSheet key="id" images={list.map((p) => outputs[p.path])} options={options} paper={paper} />);
     } else if (isPassport) {
       const img = outputs[imagePages[0].path];
-      sheets.push(<PassportSheet key="passport" img={img} count={withCopies ? passportCount : 1} paper={paper} gap={gap} border={cutBorder} />);
+      sheets.push(<PassportSheet key="passport" img={img} count={withCopies ? passportCount : 1} paper={paper} gap={gap} border={cutBorder} topMargin={passportTop} />);
     } else {
       for (const p of imagePages) sheets.push(<PhotoSheet key={p.path} img={outputs[p.path]} options={options} paper={paper} />);
     }
@@ -210,13 +217,28 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
   const removeBg = async (path: string) => {
     const page = pages.find((p) => p.path === path);
     if (!page?.edit || !sources[path]) return;
+    bgAbort.current?.abort();
+    const ac = new AbortController();
+    bgAbort.current = ac;
     setRemovingBg(path);
+    setBgStatus('Starting background removal…');
     try {
-      const { canvas } = await removeBackgroundToCanvas(sources[path]);
+      const { canvas, removed, alreadyTransparent } = await removeBackgroundToCanvas(sources[path], {
+        signal: ac.signal,
+        onProgress: (label, percent) => setBgStatus(`${label} ${percent}%`),
+      });
+      // Invalidate render cache so the transparent cutout is actually used.
+      cache.current.delete(path);
       setSources((s) => ({ ...s, [path]: canvas }));
-      await saveEdit(path, { ...page.edit, background: page.edit.background ?? PASSPORT_DEFAULT_BG });
-    } catch { setError('Background removal failed.'); }
-    finally { setRemovingBg(null); }
+      await saveEdit(path, { ...page.edit, background: PASSPORT_TRANSPARENT_BG });
+      setBgStatus(alreadyTransparent ? 'Transparent PNG already detected.' : removed ? 'Background removed (transparent PNG).' : 'Could not remove background — original kept.');
+    } catch (e) {
+      setBgStatus('');
+      setError('Background removal failed. ' + (e as Error).message);
+    } finally {
+      if (bgAbort.current === ac) bgAbort.current = null;
+      setRemovingBg(null);
+    }
   };
 
   const changePaper = async (size: PaperSize) => {
@@ -280,11 +302,12 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
   const pageCount = isPassport ? passportCount : (sheets.length * times || 0);
 
   return (
-    <div className="grid items-start gap-4 xl:grid-cols-[1fr_20rem]">
+    <div className="studio-shell">
       {/* dynamic @page so physical print size matches the chosen paper */}
       <style>{`@page { size: ${paperMm.w}mm ${paperMm.h}mm; margin: 0; }`}</style>
 
-      <div ref={frame} className="min-w-0 space-y-4">
+      {/* Anchored A4 preview pane (independent scroll; never pulled off-screen by controls) */}
+      <div ref={frame} className="studio-preview-pane min-w-0">
         {Object.keys(pdfs).length > 0 && (
           <div className="card space-y-2">
             <p className="text-sm text-slate-600">PDF preview + crop + print, or print full PDF from the browser's viewer.</p>
@@ -324,7 +347,8 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
         </div>
       </div>
 
-      <aside className="order-first space-y-3 xl:sticky xl:top-4 xl:order-none">
+      {/* Independent scrolling controls / actions pane */}
+      <aside className="studio-controls-pane space-y-3">
         <div className="card">
           <p className="text-3xl font-bold text-emerald-700">#{String(order.token).padStart(3, '0')}</p>
           <p className="font-semibold">{order.customerName || 'No name'}{order.phoneLast4 && ` · …${order.phoneLast4}`}</p>
@@ -365,20 +389,23 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
             {/* Passport extras (Feature 2) */}
             {isPassport && imagePages[0]?.edit && (
               <div className="card space-y-3">
-                <p className="text-sm font-semibold">Background / পটভূমি</p>
-                <div className="grid grid-cols-5 gap-2">
+                <p className="text-sm font-semibold">Background / পটভূমি (Transparent = PNG)</p>
+                <div className="grid grid-cols-6 gap-2">
                   {PASSPORT_BACKGROUNDS.map((b) => (
                     <button key={b.id} title={b.name} aria-label={b.name} onClick={() => setBackground(imagePages[0].path, b.color)}
-                      className="h-9 rounded-lg border-2 border-slate-300" style={{ background: b.color }} />
+                      className={`h-9 rounded-lg border-2 ${imagePages[0].edit?.background === b.color ? 'border-emerald-700' : 'border-slate-300'} ${b.color === PASSPORT_TRANSPARENT_BG ? 'bg-checker' : ''}`}
+                      style={b.color === PASSPORT_TRANSPARENT_BG ? undefined : { background: b.color }} />
                   ))}
                   <label className="h-9 w-full cursor-pointer overflow-hidden rounded-lg border-2 border-slate-300" title="Custom color">
-                    <input type="color" className="h-full w-full cursor-pointer" value={imagePages[0].edit?.background ?? PASSPORT_DEFAULT_BG}
+                    <input type="color" className="h-full w-full cursor-pointer"
+                      value={/^#[0-9a-f]{6}$/i.test(imagePages[0].edit?.background ?? '') ? imagePages[0].edit!.background! : '#FFFFFF'}
                       onChange={(e) => setBackground(imagePages[0].path, e.target.value)} />
                   </label>
                 </div>
                 <button className="btn-ghost w-full text-sm" disabled={removingBg === imagePages[0].path} onClick={() => removeBg(imagePages[0].path)}>
                   {removingBg === imagePages[0].path ? <LoaderCircle className="animate-spin" size={15} /> : null} Remove background (AI)
                 </button>
+                {bgStatus && <p className="text-center text-xs font-semibold text-emerald-800" role="status">{bgStatus}</p>}
 
                 {/* Straightening / কঙ্কুনি — same values as the customer's cropper */}
                 <div className="border-t border-slate-200 pt-3 space-y-2">
@@ -415,6 +442,11 @@ export default function PrintStudio({ order, backend, printEnabled, onChanged, o
                   <label className="block text-sm font-semibold">
                     <span className="flex justify-between"><span>Space between photos</span><span className="text-slate-500">{gap} mm</span></span>
                     <input type="range" className="w-full" min={0} max={4} step={0.5} value={gap} onChange={(e) => setGap(Number(e.target.value))} />
+                  </label>
+                  <label className="block text-sm font-semibold">
+                    <span className="flex justify-between"><span>Top margin</span><span className="tabular-nums text-slate-500">{passportTop.toFixed(2)} mm</span></span>
+                    <input type="range" className="w-full" min={0.25} max={2} step={0.05}
+                      value={passportTop} onChange={(e) => setPassportTop(Number(e.target.value))} />
                   </label>
                 </>
               ) : (

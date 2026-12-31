@@ -20,8 +20,12 @@ export const DEFAULT_PAPER: PaperSize = 'A4';
 export const PASSPORT_MM = { w: 40, h: 50 } as const;
 export const PASSPORT_MM_SMALL = { w: 35, h: 45 } as const;
 
-/** Solid studio backgrounds offered for passport photos. */
+/** Value used in PageEdit.background to keep a transparent PNG (no solid fill). */
+export const PASSPORT_TRANSPARENT_BG = 'transparent';
+
+/** Studio backgrounds offered for passport photos, including transparent PNG. */
 export const PASSPORT_BACKGROUNDS = [
+  { id: 'transparent', name: 'Transparent (PNG / No BG)', nameBn: 'স্বচ্ছ', color: PASSPORT_TRANSPARENT_BG },
   { id: 'blue', name: 'Blue', nameBn: 'নীল', color: '#2B7DE9' },
   { id: 'white', name: 'White', nameBn: 'সাদা', color: '#FFFFFF' },
   { id: 'lightblue', name: 'Light Blue', nameBn: 'হালকা নীল', color: '#7CC2F2' },

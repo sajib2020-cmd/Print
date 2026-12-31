@@ -106,7 +106,8 @@ begin
     ),
     'rotation', case when r ~ '^(0|90|180|270)$' then r::int else 0 end,
     'enhance', case when e->>'enhance' = 'true' then true else false end,
-    'background', case when e->>'background' ~ '^#?[0-9a-fA-F]{6}$' then e->>'background' else null end,
+    'background', case when e->>'background' = 'transparent'
+                       or e->>'background' ~ '^#?[0-9a-fA-F]{6}$' then e->>'background' else null end,
     -- Passport straightening: -25..25 degrees in 0.5 steps.
     'tilt', case when public.safe_num(e->>'tilt', 0) between -25 and 25
                  then public.safe_num(e->>'tilt', 0) else 0 end,

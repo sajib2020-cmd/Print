@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { CircleCheck, Crop, CreditCard, FileText, LoaderCircle, Minus, Plus, Send, Sparkles, Trash2, TriangleAlert, UserSquare2 } from 'lucide-react';
 import { LIMITS, SHOP } from '../config';
-import { DEFAULT_SHOP_SETTINGS, formatToken, PAPER_SIZES, PASSPORT_BACKGROUNDS, type ColorMode, type JobType, type NewPage, type PageEdit, type PageRole, type PaperSize, type ShopSettings } from '../types';
-import { loadImage, nextFrame, suggestQuad, toJpeg, toPng } from '../lib/imaging/canvas';
+import { DEFAULT_SHOP_SETTINGS, formatToken, PAPER_SIZES, PASSPORT_BACKGROUNDS, PASSPORT_TRANSPARENT_BG, type ColorMode, type JobType, type NewPage, type PageEdit, type PageRole, type PaperSize, type ShopSettings } from '../types';
+import { hasAlpha, loadImage, nextFrame, suggestQuad, toJpeg, toPng } from '../lib/imaging/canvas';
 import { suggestPassport } from '../lib/imaging/face';
 import { removeBackgroundToCanvas } from '../lib/imaging/bgremove';
 import { PASSPORT_DEFAULT_BG } from '../lib/imaging/canvas';
@@ -51,7 +51,9 @@ async function prepare(file: File, job: JobType): Promise<Item> {
   } catch {
     throw new Error('এই ফাইলটি খোলা যাচ্ছে না। This file type cannot be opened. Please use a JPG/PNG photo.');
   }
-  const blob = await toJpeg(source); // max 1600px wide, JPEG 0.85 -> server
+  // Keep alpha for passport PNGs (transparent upload / no-bg); JPEG for everything else.
+  const transparentUpload = job === 'passport_photo' && hasAlpha(source);
+  const blob = transparentUpload ? await toPng(source) : await toJpeg(source);
   await nextFrame();
   const suggestion = job === 'passport_photo'
     ? await suggestPassport(source)          // face + head/shoulders + auto tilt
@@ -60,7 +62,11 @@ async function prepare(file: File, job: JobType): Promise<Item> {
     quad: suggestion.quad, rotation: 0,
     enhance: job === 'id_card' || job === 'passport_photo' || suggestion.detected,
     ...(job === 'passport_photo'
-      ? { background: PASSPORT_DEFAULT_BG, tilt: (suggestion as { tilt?: number }).tilt ?? 0, sourceRotation: 0 }
+      ? {
+          background: transparentUpload ? PASSPORT_TRANSPARENT_BG : PASSPORT_DEFAULT_BG,
+          tilt: (suggestion as { tilt?: number }).tilt ?? 0,
+          sourceRotation: 0,
+        }
       : {}),
   };
   return { key: uuid(), name: file.name, blob, source, detected: suggestion.detected, edit, approved: job !== 'id_card' };
@@ -83,8 +89,11 @@ export default function UploadPage() {
   const [token, setToken] = useState<number | null>(null);
   const [previous, setPrevious] = useState(savedToken);
   const [removingBg, setRemovingBg] = useState(false);
+  const [bgStatus, setBgStatus] = useState('');
   const [settings, setSettings] = useState<ShopSettings>(DEFAULT_SHOP_SETTINGS);
   const orderId = useRef(uuid());
+  const bgAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => bgAbort.current?.abort(), []);
 
   // Live shop notice under the header (Feature 5).
   useEffect(() => {
@@ -145,20 +154,33 @@ export default function UploadPage() {
     setError(problems.join(' '));
   };
 
-  // Passport: AI background removal + studio background color.
+  // Passport: non-blocking AI background removal (worker + timeout + abort).
   const removeBg = async () => {
     if (!passport?.source || !passport.edit) return;
+    bgAbort.current?.abort();
+    const ac = new AbortController();
+    bgAbort.current = ac;
     setRemovingBg(true);
+    setBgStatus('Starting background removal…');
     try {
-      const { canvas } = await removeBackgroundToCanvas(passport.source);
+      const { canvas, removed, alreadyTransparent } = await removeBackgroundToCanvas(passport.source, {
+        signal: ac.signal,
+        onProgress: (label, percent) => setBgStatus(`${label} ${percent}%`),
+      });
       const blob = await toPng(canvas); // keep transparency; server stores PNG
       setPassport({
         ...passport, source: canvas, blob,
-        edit: { ...passport.edit, background: passport.edit.background ?? PASSPORT_DEFAULT_BG },
+        edit: { ...passport.edit, background: PASSPORT_TRANSPARENT_BG },
       });
       changed();
-    } catch { setError('Background removal failed. You can keep the original photo.'); }
-    finally { setRemovingBg(false); }
+      setBgStatus(alreadyTransparent ? 'Transparent PNG already detected.' : removed ? 'Background removed (transparent PNG).' : 'Could not remove background — original kept.');
+    } catch (e) {
+      setBgStatus('');
+      setError('Background removal failed. You can keep the original photo. ' + (e as Error).message);
+    } finally {
+      if (bgAbort.current === ac) bgAbort.current = null;
+      setRemovingBg(false);
+    }
   };
 
   const setPassportBg = (color: string) => {
@@ -322,14 +344,17 @@ export default function UploadPage() {
                     <button className="btn-primary w-full" disabled={removingBg} onClick={removeBg}>
                       {removingBg ? <LoaderCircle className="animate-spin" size={16} /> : <Sparkles size={16} />} Remove background (AI) / পটভূমি মুছুন
                     </button>
-                    <p className="text-xs font-semibold text-slate-500">Studio background / পটভূমির রঙ</p>
-                    <div className="grid grid-cols-5 gap-2">
+                    {bgStatus && <p className="text-center text-xs font-semibold text-emerald-800" role="status">{bgStatus}</p>}
+                    <p className="text-xs font-semibold text-slate-500">Studio background / পটভূমির রঙ (Transparent = PNG)</p>
+                    <div className="grid grid-cols-6 gap-2">
                       {PASSPORT_BACKGROUNDS.map((b) => (
                         <button key={b.id} title={b.name} aria-label={b.name} onClick={() => setPassportBg(b.color)}
-                          className="h-9 rounded-lg border-2 border-slate-300" style={{ background: b.color }} />
+                          className={`h-9 rounded-lg border-2 ${passport.edit?.background === b.color ? 'border-emerald-700' : 'border-slate-300'} ${b.color === PASSPORT_TRANSPARENT_BG ? 'bg-checker' : ''}`}
+                          style={b.color === PASSPORT_TRANSPARENT_BG ? undefined : { background: b.color }} />
                       ))}
                       <label className="h-9 cursor-pointer overflow-hidden rounded-lg border-2 border-slate-300" title="Custom color">
-                        <input type="color" className="h-full w-full cursor-pointer" value={passport.edit?.background ?? PASSPORT_DEFAULT_BG}
+                        <input type="color" className="h-full w-full cursor-pointer"
+                          value={/^#[0-9a-f]{6}$/i.test(passport.edit?.background ?? '') ? passport.edit!.background! : '#FFFFFF'}
                           onChange={(e) => setPassportBg(e.target.value)} />
                       </label>
                     </div>
