@@ -5,7 +5,7 @@ import { detectDocument, type DetectKind } from './detect';
 import { fullQuad, insetQuad } from './geometry';
 import { autoEnhance } from './enhance';
 import type { Pixels } from './pixels';
-import { flatten, planWarp, rotateByAngle, rotatePixels, warpPerspective } from './warp';
+import { featherAlpha, flatten, planWarp, rotateByAngle, rotatePixels, warpPerspective } from './warp';
 
 export function makeCanvas(width: number, height: number) {
   const c = document.createElement('canvas');
@@ -38,7 +38,7 @@ export async function loadImage(blob: Blob): Promise<HTMLCanvasElement> {
     img.src = url;
     await img.decode();
     const scale = Math.min(1, LIMITS.uploadMaxWidth / img.naturalWidth, LIMITS.uploadMaxHeight / img.naturalHeight);
-    const c = makeCanvas(Math.round(img.naturalWidth * scale), Math.round(img.naturalHeight * scale));
+    const c = makeCanvas(Math.max(1, Math.round(img.naturalWidth * scale)), Math.max(1, Math.round(img.naturalHeight * scale)));
     const ctx = ctx2d(c);
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, c.width, c.height); // transparency preserved
@@ -78,6 +78,7 @@ export function flattenCanvas(c: HTMLCanvasElement, bgColor: string): HTMLCanvas
 /** Run auto-detection and choose a sensible starting crop. */
 export function suggestQuad(c: HTMLCanvasElement, kind: DetectKind): { quad: Quad; detected: boolean } {
   if (kind === 'passport_photo') return { quad: suggestPassportQuad(c), detected: false };
+  if (kind === 'international_passport') return { quad: suggestId3Quad(c, false), detected: false };
   const found = detectDocument(readPixels(c), kind);
   // Photos for "document" jobs are only cropped when we are quite sure.
   const need = kind === 'id_card' ? 0.55 : 0.72;
@@ -98,6 +99,25 @@ export function suggestPassportQuad(c: { width: number; height: number }): Quad 
   if (ch > sh) { ch = sh; cw = ch * target; }
   const left = (sw - cw) / 2;
   const top = Math.max(0, (sh - ch) * 0.14); // a little headroom above the head
+  const nx = (x: number) => x / sw, ny = (y: number) => y / sh;
+  return [
+    { x: nx(left), y: ny(top) },
+    { x: nx(left + cw), y: ny(top) },
+    { x: nx(left + cw), y: ny(top + ch) },
+    { x: nx(left), y: ny(top + ch) },
+  ];
+}
+
+/** International passport ID-3 starting crop, locked to 125:88 (or 125:176 spread). */
+export function suggestId3Quad(c: { width: number; height: number }, spread = false): Quad {
+  const target = spread ? 125 / 176 : 125 / 88;
+  const sw = c.width, sh = c.height;
+  let ch = sh * 0.9;
+  let cw = ch * target;
+  if (cw > sw * 0.98) { cw = sw * 0.98; ch = cw / target; }
+  if (ch > sh) { ch = sh; cw = ch * target; }
+  const left = (sw - cw) / 2;
+  const top = Math.max(0, (sh - ch) * 0.1);
   const nx = (x: number) => x / sw, ny = (y: number) => y / sh;
   return [
     { x: nx(left), y: ny(top) },
@@ -136,7 +156,7 @@ export function rotateCanvas(source: HTMLCanvasElement, r: Rotation): HTMLCanvas
 
 /** original photo + edit  ->  straightened (and optionally enhanced) pixels */
 export function renderPage(source: HTMLCanvasElement, edit: PageEdit, kind: DetectKind): Pixels {
-  // Passport ±90° orientation fixes happen BEFORE the crop so the 4:5 ratio survives.
+  // Passport ±90° orientation fixes happen BEFORE the crop so the ratio survives.
   const src = edit.sourceRotation ? rotateCanvas(source, edit.sourceRotation) : source;
   const plan = planWarp(src, edit.quad, kind);
   let out = warpPerspective(readPixels(src), plan.quad, plan.width, plan.height);
@@ -144,8 +164,9 @@ export function renderPage(source: HTMLCanvasElement, edit: PageEdit, kind: Dete
   if (edit.tilt) out = rotateByAngle(out, edit.tilt);
   if (edit.enhance) out = autoEnhance(out, kind);
   out = rotatePixels(out, edit.rotation ?? 0);
-  // Transparent PNG passport: keep the alpha channel (never fill white).
+  // Transparent PNG passport: keep the alpha channel (never fill white), optional feather for smooth edges.
   if (kind === 'passport_photo' && (edit.background === PASSPORT_TRANSPARENT_BG || !edit.background)) {
+    if (edit.feather) out = featherAlpha(out, edit.feather);
     return out;
   }
   // Everything else gets an opaque background: chosen studio color or white.

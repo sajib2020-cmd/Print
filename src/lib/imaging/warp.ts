@@ -5,6 +5,12 @@ import type { DetectKind } from './detect';
 
 export const ID_OUTPUT = { width: 1280, height: 807 }; // 85.6 x 54 mm at about 380 dpi
 export const PASSPORT_OUTPUT = { width: 800, height: 1000 }; // 40 x 50 mm, 4:5, ~500 dpi
+/** International passport ID-3 single page: 125 x 88 mm at ~500 dpi. */
+export const PASSPORT_ID3_OUTPUT = { width: 2461, height: 1732 };
+/** International passport open 2-page spread: 125 x 176 mm at ~500 dpi. */
+export const PASSPORT_SPREAD_OUTPUT = { width: 2461, height: 3465 };
+/** Joint passport photo: 50 x 40 mm (5:4 landscape) at ~500 dpi. */
+export const JOINT_PHOTO_OUTPUT = { width: 984, height: 787 };
 const MAX_DOC_SIDE = 2000;
 
 /** Convert normalised corners to pixels and, for ID cards, make sure the long edge ends up horizontal. */
@@ -18,6 +24,9 @@ export function planWarp(src: { width: number; height: number }, quad: Quad, kin
   }
   if (kind === 'passport_photo') {
     return { quad: q, ...PASSPORT_OUTPUT };
+  }
+  if (kind === 'international_passport') {
+    return { quad: q, ...PASSPORT_ID3_OUTPUT };
   }
   const ratio = Math.max(w, h) / Math.min(w, h);
   if (Math.abs(ratio - Math.SQRT2) / Math.SQRT2 < 0.07) {
@@ -136,6 +145,40 @@ export function rotateByAngle(src: Pixels, deg: number): Pixels {
       const bot = s[i01 + k] + (s[i11 + k] - s[i01 + k]) * fx;
       d[o + k] = top + (bot - top) * fy;
     }
+  }
+  return out;
+}
+
+/**
+ * Soften the alpha channel only (hair / shoulder edges) so a transparent
+ * cutout blends naturally onto a new background. RGB is left untouched.
+ * `px` is the blur radius in pixels; 0 returns the source unchanged.
+ */
+export function featherAlpha(src: Pixels, px: number): Pixels {
+  if (!px || px <= 0) return src;
+  const { width: w, height: h, data: s } = src;
+  const k = Math.max(1, Math.round(px));
+  const out = createPixels(w, h);
+  const d = out.data;
+  d.set(s); // copy RGB from source; we only rewrite alpha
+  // Horizontal box blur on alpha.
+  const hBlur = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let sum = 0, n = 0;
+    for (let i = -k; i <= k; i++) {
+      const xx = Math.min(w - 1, Math.max(0, x + i));
+      sum += s[(y * w + xx) * 4 + 3]; n++;
+    }
+    hBlur[y * w + x] = sum / n;
+  }
+  // Vertical box blur on alpha, write back.
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let sum = 0, n = 0;
+    for (let i = -k; i <= k; i++) {
+      const yy = Math.min(h - 1, Math.max(0, y + i));
+      sum += hBlur[yy * w + x]; n++;
+    }
+    d[(y * w + x) * 4 + 3] = Math.round(sum / n);
   }
   return out;
 }
