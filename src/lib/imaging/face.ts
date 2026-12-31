@@ -4,12 +4,12 @@
  *   1. Native window.FaceDetector (Chromium)
  *   2. MediaPipe FaceDetector (WASM + model from CDN)
  *   3. Canvas skin-tone bounding box
- *   4. Centered 4:5 head-and-shoulders crop
+ *   4. Centered head-and-shoulders crop
  * Also estimates skew ("কঙ্কুনি") so the editor can prefill the tilt slider.
  */
 import type { Quad } from '../../types';
 import { PASSPORT_TILT_LIMIT } from '../../types';
-import { suggestPassportQuad } from './canvas';
+import { suggestId3Quad, suggestPassportQuad } from './canvas';
 import { detectTiltDegrees } from './detect';
 
 interface FaceBox { originX: number; originY: number; width: number; height: number }
@@ -155,6 +155,26 @@ export async function suggestPassport(c: HTMLCanvasElement): Promise<PassportSug
 
   if (bb) return { quad: faceToPassportQuad(bb, c.width, c.height), tilt, detected: true, method };
   return { quad: suggestPassportQuad(c), tilt, detected: false, method: 'center' };
+}
+
+/** International passport ID-3 suggestion: face-crop spread or centered ID-3 frame. */
+export async function suggestId3(c: HTMLCanvasElement, spread: boolean): Promise<PassportSuggestion> {
+  let bb = await nativeDetect(c);
+  let method: PassportSuggestion['method'] = 'native';
+  if (!bb) { bb = await mediaPipeDetect(c); method = 'mediapipe'; }
+  if (!bb) { bb = skinDetect(c); method = 'skin'; }
+
+  let tilt = 0;
+  try {
+    const px = readCanvasPixels(c);
+    if (px) tilt = detectTiltDegrees(px);
+  } catch {
+    tilt = 0;
+  }
+  tilt = Math.max(-PASSPORT_TILT_LIMIT, Math.min(PASSPORT_TILT_LIMIT, tilt));
+
+  if (bb) return { quad: faceToPassportQuad(bb, c.width, c.height), tilt, detected: true, method };
+  return { quad: suggestId3Quad(c, spread), tilt, detected: false, method: 'center' };
 }
 
 /** Auto-crop for passport: face detection if possible, else centered 4:5 head-and-shoulders. */

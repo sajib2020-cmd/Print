@@ -4,8 +4,17 @@ import { PASSPORT_TRANSPARENT_BG, type PageEdit, type Quad, type Rotation } from
 import { detectDocument, type DetectKind } from './detect';
 import { fullQuad, insetQuad } from './geometry';
 import { autoEnhance } from './enhance';
-import type { Pixels } from './pixels';
-import { featherAlpha, flatten, planWarp, rotateByAngle, rotatePixels, warpPerspective } from './warp';
+import { createPixels, type Pixels } from './pixels';
+import {
+  featherAlpha,
+  flatten,
+  hexToRgb,
+  JOINT_PHOTO_OUTPUT,
+  planWarp,
+  rotateByAngle,
+  rotatePixels,
+  warpPerspective,
+} from './warp';
 
 export function makeCanvas(width: number, height: number) {
   const c = document.createElement('canvas');
@@ -171,6 +180,70 @@ export function renderPage(source: HTMLCanvasElement, edit: PageEdit, kind: Dete
   }
   // Everything else gets an opaque background: chosen studio color or white.
   out = flatten(out, kind === 'passport_photo' ? (edit.background ?? PASSPORT_DEFAULT_BG) : '#FFFFFF');
+  return out;
+}
+
+/**
+ * Merge two already-cropped passport photos (4:5) into one joint passport photo
+ * (50×40mm landscape, 5:4) at ~500 dpi. Each photo is scaled to fit its half
+ * with its own zoom/dy alignment; shared background fills the rest.
+ */
+export async function mergeJointPhoto(
+  left: { pixels: Pixels; dy: number; zoom: number },
+  right: { pixels: Pixels; dy: number; zoom: number },
+  bgColor: string,
+): Promise<Pixels> {
+  const out = createPixels(JOINT_PHOTO_OUTPUT.width, JOINT_PHOTO_OUTPUT.height);
+  const d = out.data;
+  const [br, bg, bb] = hexToRgb(bgColor);
+  // Fill background.
+  for (let i = 0; i < d.length; i += 4) { d[i] = br; d[i + 1] = bg; d[i + 2] = bb; d[i + 3] = 255; }
+
+  const halfW = out.width / 2;
+
+  /** Draw `src` (already cropped 4:5 passport pixels) into cell [dx, dx+halfW) x [0, out.height). */
+  const drawCell = (src: Pixels, dx: number, dy: number, zoom: number) => {
+    const sw = src.width, sh = src.height, sd = src.data;
+    // Zoom into source: effective crop is `1/zoom` of the source, shifted vertically by `dy`.
+    const cropW = Math.max(1, sw / Math.max(zoom, 0.3));
+    const cropH = Math.max(1, cropW * (sh / sw));
+    const sy0 = Math.max(0, Math.min(sh - cropH, (0.5 + dy) * sh)); // dy: -0.5..0.5 shifts the crop window
+    const sx0 = (sw - cropW) / 2;
+    // Fit the zoomed crop into the cell preserving aspect; cell = halfW x out.height.
+    const cellAspect = halfW / out.height;
+    const cropAspect = cropW / cropH;
+    let tw = halfW, th = halfW / cropAspect;
+    if (th > out.height) { th = out.height; tw = out.height * cropAspect; }
+    const dx0 = dx + (halfW - tw) / 2;
+    const dy0 = (out.height - th) / 2;
+    for (let y = 0; y < th; y++) {
+      const oy = Math.round(dy0 + y);
+      if (oy < 0 || oy >= out.height) continue;
+      const sy = sy0 + (y / th) * cropH;
+      for (let x = 0; x < tw; x++) {
+        const ox = Math.round(dx0 + x);
+        if (ox < 0 || ox >= out.width) continue;
+        const sx = sx0 + (x / tw) * cropW;
+        const x0 = sx | 0, y0 = sy | 0;
+        const x1 = Math.min(x0 + 1, sw - 1), y1 = Math.min(y0 + 1, sh - 1);
+        const fx = sx - x0, fy = sy - y0;
+        const base = (oy * out.width + ox) * 4;
+        for (let k = 0; k < 3; k++) {
+          const i00 = (y0 * sw + x0) * 4 + k;
+          const i10 = (y0 * sw + x1) * 4 + k;
+          const i01 = (y1 * sw + x0) * 4 + k;
+          const i11 = (y1 * sw + x1) * 4 + k;
+          const top = sd[i00] + (sd[i10] - sd[i00]) * fx;
+          const bot = sd[i01] + (sd[i11] - sd[i01]) * fx;
+          d[base + k] = top + (bot - top) * fy;
+        }
+        d[base + 3] = 255;
+      }
+    }
+  };
+
+  drawCell(left.pixels, 0, left.dy, left.zoom);
+  drawCell(right.pixels, halfW, right.dy, right.zoom);
   return out;
 }
 

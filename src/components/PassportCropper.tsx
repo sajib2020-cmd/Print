@@ -1,7 +1,8 @@
 /**
  * Passport cropper: LOCKED 4:5 (40mm×50mm) aspect ratio.
  * Adjustments: vertical headroom (up/down), zoom, straightening tilt
- * (-25°..+25°, 0.5° steps), ±90° orientation fixes, and studio background.
+ * (-25°..+25°, 0.5° steps), ±90° orientation fixes, studio background,
+ * transparent PNG, and edge feathering for smooth hair/shoulders.
  * The shape can never be distorted.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -58,6 +59,7 @@ export default function PassportCropper({ source, edit, title = 'Passport crop',
   const [tilt, setTilt] = useState(Math.max(-PASSPORT_TILT_LIMIT, Math.min(PASSPORT_TILT_LIMIT, edit.tilt ?? 0)));
   const [sourceRotation, setSourceRotation] = useState<Rotation>(edit.sourceRotation ?? 0);
   const [background, setBackground] = useState(edit.background ?? PASSPORT_DEFAULT_BG);
+  const [feather, setFeather] = useState(edit.feather ?? 0);
   const [busy, setBusy] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const firstOrientation = useRef(true);
@@ -73,7 +75,7 @@ export default function PassportCropper({ source, edit, title = 'Passport crop',
       if (!c) return;
       try {
         const out = pixelsToCanvas(renderPage(rotSource, {
-          quad, rotation: 0, enhance: false, background, tilt,
+          quad, rotation: 0, enhance: false, background, tilt, feather,
         }, 'passport_photo'));
         if (cancelled) return;
         c.width = 200; c.height = 250;
@@ -88,7 +90,7 @@ export default function PassportCropper({ source, edit, title = 'Passport crop',
       }
     })();
     return () => { cancelled = true; };
-  }, [rotSource, quad, background, tilt]);
+  }, [rotSource, quad, background, tilt, feather]);
 
   // After a ±90° orientation fix, re-run auto framing/tilt on the rotated source.
   useEffect(() => {
@@ -169,6 +171,11 @@ export default function PassportCropper({ source, edit, title = 'Passport crop',
           <input type="range" className="w-full" min={50} max={250} value={Math.round(zoom * 100)}
             onChange={(e) => setZoom(Number(e.target.value) / 100)} />
         </label>
+        <label className="block text-sm font-semibold">
+          <span className="flex justify-between"><span>Edge feather / কিনারা মসৃণ</span><span className="tabular-nums text-slate-500">{feather} px</span></span>
+          <input type="range" className="w-full" min={0} max={12} step={1} value={feather}
+            onChange={(e) => setFeather(Number(e.target.value))} />
+        </label>
 
         <p className="text-xs font-semibold text-slate-500">Background / পটভূমি (Transparent = PNG)</p>
         <div className="grid grid-cols-6 gap-2">
@@ -184,7 +191,7 @@ export default function PassportCropper({ source, edit, title = 'Passport crop',
           </label>
         </div>
 
-        <button className="btn-primary mt-2 w-full" onClick={() => onSave({ ...edit, quad, rotation: 0, tilt, sourceRotation, background })}>
+        <button className="btn-primary mt-2 w-full" onClick={() => onSave({ ...edit, quad, rotation: 0, tilt, sourceRotation, background, feather })}>
           <Check size={18} /> ঠিক আছে / Done
         </button>
       </div>

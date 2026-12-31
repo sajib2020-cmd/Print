@@ -10,7 +10,7 @@ create table if not exists public.orders (
   created_at    timestamptz not null default now(),
   customer_name text        not null default '',
   phone_last4   text        not null default '',
-  job_type      text        not null check (job_type in ('id_card', 'document', 'passport_photo')),
+  job_type      text        not null check (job_type in ('id_card', 'document', 'passport_photo', 'international_passport')),
   paper_size    text        not null default 'A4' check (paper_size in ('A4', 'A5', 'Legal')),
   copies        integer     not null check (copies between 1 and 50),
   color_mode    text        not null check (color_mode in ('color', 'bw')),
@@ -113,7 +113,12 @@ begin
                  then public.safe_num(e->>'tilt', 0) else 0 end,
     -- Passport orientation fix applied BEFORE the 4:5 crop.
     'sourceRotation', case when (e->>'sourceRotation') in ('0','90','180','270')
-                           then (e->>'sourceRotation')::int else 0 end
+                           then (e->>'sourceRotation')::int else 0 end,
+    -- International passport: single page vs open 2-page spread.
+    'spread', case when e->>'spread' = 'true' then true else false end,
+    -- Edge feather in px (0 = sharp), applied to transparent alpha edges.
+    'feather', case when public.safe_num(e->>'feather', 0) between 0 and 40
+                   then public.safe_num(e->>'feather', 0) else 0 end
   );
 end
 $$;
@@ -184,7 +189,8 @@ begin
       'name', left(coalesce(v_page->>'name', ''), 80),
       'mime', case when v_path ~ '\.pdf$' then 'application/pdf' when v_path ~ '\.png$' then 'image/png' else 'image/jpeg' end,
       'path', v_path,
-      'edit', v_edit
+      'edit', v_edit,
+      'copies', coalesce(nullif(v_page->>'copies', ''), '1')::integer
     );
   end loop;
 
@@ -272,7 +278,8 @@ begin
       'mime', v_match->>'mime',
       'path', v_match->>'path',
       'edit', case when (v_match->>'mime') = 'application/pdf' then null
-                   else public.sanitize_edit(v_page->'edit') end
+                   else public.sanitize_edit(v_page->'edit') end,
+      'copies', coalesce(nullif(v_page->>'copies', ''), v_match->>'copies', '1')::integer
     );
   end loop;
 

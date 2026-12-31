@@ -63,6 +63,8 @@ export interface OrderPage {
   mime: string;
   path: string;
   edit: PageEdit | null; // null for PDF files
+  /** Per-photo copies (passport photos). Order-level `copies` applies to other jobs. */
+  copies?: number;
 }
 
 export interface Order {
@@ -83,6 +85,8 @@ export interface NewPage {
   name: string;
   blob: Blob;
   edit: PageEdit | null;
+  /** Per-photo copies (passport photos). Order-level `copies` applies to other jobs. */
+  copies?: number;
 }
 
 export interface NewOrder {

@@ -1,5 +1,5 @@
 /**
- * Non-blocking, timeout-protected AI background removal.
+ * Non-blocking, timeout-protected AI background removal with smooth edge feathering.
  *
  * The heavy ONNX inference runs in a dedicated module Web Worker on a
  * downscaled copy (max 1024px longest side). The main UI thread stays
@@ -7,7 +7,8 @@
  * the worker cleanly. On any failure the original pixels are returned so the
  * page never hangs or crashes.
  */
-import { hasAlpha, loadImage, makeCanvas } from './canvas';
+import { hasAlpha, loadImage, makeCanvas, pixelsToCanvas, readPixels } from './canvas';
+import { featherAlpha } from './warp';
 
 const MAX_WORKER_SIDE = 1024;
 const DEFAULT_TIMEOUT_MS = 45_000;
@@ -26,6 +27,8 @@ export interface BgRemovalOptions {
   signal?: AbortSignal;
   onProgress?: (label: string, percent: number) => void;
   timeoutMs?: number;
+  /** Edge feather in px (0 = sharp, applies Gaussian/box blur to alpha only). */
+  feather?: number;
 }
 
 /** Downscale a canvas to max `limit` on its longest side, preserving alpha. */
@@ -102,7 +105,8 @@ export async function removeBackgroundToCanvas(
     // Already transparent PNG: keep its exact alpha, skip segmentation entirely.
     if (hasAlpha(original)) {
       options.onProgress?.('Transparent PNG detected', 100);
-      return { canvas: original, removed: true, alreadyTransparent: true };
+      const feathered = featherAlpha(readPixels(original), options.feather ?? 0);
+      return { canvas: pixelsToCanvas(feathered), removed: true, alreadyTransparent: true };
     }
 
     const small = downscaleForSegmentation(original);
@@ -118,8 +122,11 @@ export async function removeBackgroundToCanvas(
     ctx.imageSmoothingQuality = 'high';
     ctx.clearRect(0, 0, full.width, full.height);
     ctx.drawImage(cutout, 0, 0, full.width, full.height);
+
+    // Apply edge feathering so hair/shoulder edges blend smoothly.
+    const feathered = featherAlpha(readPixels(full), options.feather ?? 0);
     options.onProgress?.('Done', 100);
-    return { canvas: full, removed: true };
+    return { canvas: pixelsToCanvas(feathered), removed: true };
   } catch (e) {
     console.warn('Background removal failed, keeping original', e);
     try {
